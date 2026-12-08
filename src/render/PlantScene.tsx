@@ -347,10 +347,30 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   // chain is re-posed top-down and written straight to the three DOM nodes.
   const anim = useRef(new Map<string, Element>());
   const swing = useRef(new PitcherSwing());
+  /**
+   * What the sway last wrote to each organ. React writes an organ's rest pose
+   * whenever it re-renders it (a growing or dying organ, every frame) and a
+   * re-created element starts with none, so after every render the swayed pose
+   * is put back before the browser paints. Without this an organ shows its
+   * rest pose until the next sway pass, which on a large plant is two frames away.
+   */
+  const posed = useRef(new Map<string, { pass: number; transform: string | null; d: string | null }>());
+  /** Frame counter, the frame of the last sway pass, and that pass's number. */
+  const frame = useRef({ now: 0, posedAt: -10, pass: 0 });
   useLayoutEffect(() => {
     const map = new Map<string, Element>();
     svgRef.current?.querySelectorAll('[data-anim]').forEach((el) => map.set(el.getAttribute('data-anim')!, el));
     anim.current = map;
+    const f = frame.current;
+    if (f.now - f.posedAt > 2) return; // no recent sway pass: the rest pose React wrote is the right one
+    for (const [key, el] of map) {
+      const w = posed.current.get(key);
+      if (!w || w.pass !== f.pass) continue;
+      if (w.transform === null) {
+        if (el.hasAttribute('transform')) el.removeAttribute('transform');
+      } else if (el.getAttribute('transform') !== w.transform) el.setAttribute('transform', w.transform);
+      if (w.d !== null && el.getAttribute('d') !== w.d) el.setAttribute('d', w.d);
+    }
   });
   useEffect(() => {
     const pose = (t: number | null): void => {
@@ -365,14 +385,23 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       const x1 = x0 + (svg?.clientWidth ?? 0) / k;
       const y1 = y0 + (svg?.clientHeight ?? 0) / k;
       const wind = lookRef.current.wind;
+      const pass = ++frame.current.pass;
+      frame.current.posedAt = t === null ? -10 : frame.current.now;
+      if (t === null) posed.current.clear();
+      /** Write a pose to an element and remember it (see `posed`). */
+      const write = (key: string, el: Element, transform: string | null, d: string | null = null): void => {
+        if (transform === null) el.removeAttribute('transform');
+        else el.setAttribute('transform', transform);
+        if (d !== null) el.setAttribute('d', d);
+        if (t !== null) posed.current.set(key, { pass, transform, d });
+      };
       // stems bend joint by joint; everything at a node is drawn under that node's matrix
       const sway = t === null ? null : bendMatrices(p, c, t, wind);
       for (const id of Object.keys(p.nodes)) {
         const el = els.get(`seg:${id}`);
         if (!el) continue;
         const m = sway?.get(id);
-        if (m) el.setAttribute('transform', matToSvg(m));
-        else el.removeAttribute('transform');
+        write(`seg:${id}`, el, m ? matToSvg(m) : null);
       }
       for (const leaf of Object.values(p.leaves)) {
         if (t !== null) {
@@ -400,16 +429,13 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
         }
         const ch = chainPose(p, leaf, c, sw);
         if (t !== null && td && pit && ch.attach) swing.current.step(leaf, td, pit, t, wind, gust, ch.tip, ch.attach, nm);
-        lg.setAttribute('transform', (vm ? vm + ' ' : '') + leafTransform(ch.base, ch.leafRot));
+        write(`leaf:${leaf.id}`, lg, (vm ? vm + ' ' : '') + leafTransform(ch.base, ch.leafRot));
         if (ch.tendril) {
           const te = els.get(`tendril:${leaf.id}`);
-          if (te) {
-            te.setAttribute('d', tendrilPath(ch));
-            if (vm) te.setAttribute('transform', vm);
-            else te.removeAttribute('transform');
-          }
+          if (te) write(`tendril:${leaf.id}`, te, vm, tendrilPath(ch));
         }
-        if (ch.matrix) els.get(`pitcher:${leaf.id}`)?.setAttribute('transform', (vm ? vm + ' ' : '') + matToSvg(ch.matrix));
+        const pe = ch.matrix ? els.get(`pitcher:${leaf.id}`) : null;
+        if (pe && ch.matrix) write(`pitcher:${leaf.id}`, pe, (vm ? vm + ' ' : '') + matToSvg(ch.matrix));
       }
       if (t !== null) swing.current.separate();
       for (const f of Object.values(p.flowers)) {
@@ -417,13 +443,13 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
         if (!el) continue;
         const nm = sway?.get(f.nodeId);
         if (!nm || t === null) {
-          el.removeAttribute('transform');
+          write(`flower:${f.id}`, el, null);
           continue;
         }
         // a spike is a springy stalk: it nods about its foot
         const n = p.nodes[f.nodeId];
         const nod = n ? Math.sin(t * 1.1 + f.length) * 0.02 * wind * (0.5 + gustAt(t, n.pos.x)) : 0;
-        el.setAttribute('transform', matToSvg(nm) + (n ? ` rotate(${((nod * 180) / Math.PI).toFixed(2)} ${n.pos.x.toFixed(1)} ${n.pos.y.toFixed(1)})` : ''));
+        write(`flower:${f.id}`, el, matToSvg(nm) + (n ? ` rotate(${((nod * 180) / Math.PI).toFixed(2)} ${n.pos.x.toFixed(1)} ${n.pos.y.toFixed(1)})` : ''));
       }
     };
     if (!animate) return;
@@ -433,6 +459,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     let last = performance.now();
     let skip = false;
     const tick = (ms: number): void => {
+      frame.current.now++;
       // Sway of about half a pixel is invisible: skip the work when zoomed far out.
       // Large plants are re-posed on alternate frames (30 Hz is plenty for slow sway).
       const visible = cam.current.k * 1.4 > 0.6;
@@ -469,7 +496,13 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   const bounds = useMemo(() => plantBounds(plant), [plant, version]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Painting order of every piece (see render/drawOrder). A vine is painted internode by internode.
-  const order = useMemo(() => drawOrder(plant), [plant, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The order is carried from one growth event to the next, so pieces already on screen keep their places.
+  const lastOrder = useRef<{ plant: Plant; order: ReturnType<typeof drawOrder> } | null>(null);
+  const order = useMemo(() => {
+    const o = drawOrder(plant, lastOrder.current?.plant === plant ? lastOrder.current.order : undefined);
+    lastOrder.current = { plant, order: o };
+    return o;
+  }, [plant, version]); // eslint-disable-line react-hooks/exhaustive-deps
   const rankOf = (kind: Parameters<typeof pieceKey>[0], id: string): number => order.rank.get(pieceKey(kind, id)) ?? -1;
   const items: Array<{ z: number; el?: JSX.Element; stem?: { vid: string; si: number } }> = [];
   // the finest marks are only drawn once they are big enough on screen to be seen

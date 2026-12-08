@@ -109,7 +109,25 @@ const READ = 3;
 const ATTACH = 4;
 const KIND_ORDER: Record<PieceKind, number> = { stem: 0, flower: 1, leaf: 2, tendril: 3, pitcher: 4 };
 
-export function drawOrder(plant: Plant): DrawOrder {
+/**
+ * How readily a request is given up in a ring, by class, for a new decision
+ * and for the way two pieces were already painted. Depth and side between
+ * pieces already painted outlast any new depth or side decision, but not
+ * tidiness, reading or attachment.
+ */
+/** How near two painted pieces have to come, without touching, for their order to be kept (world units). */
+const NEAR = 8;
+const NEW_RANK = [0, 1, 4, 6, 7];
+const SETTLED_RANK = [2, 3, 5, 6, 7];
+
+/**
+ * `previous` is the order this plant was last painted in. Given it, the new
+ * order is the old one with the new pieces worked in: pieces that were already
+ * there keep their order among themselves unless a stronger class of decision
+ * about a new piece requires otherwise, and what was given up before stays
+ * given up. Without it the order is worked out from nothing.
+ */
+export function drawOrder(plant: Plant, previous?: DrawOrder): DrawOrder {
   const pieces: Piece[] = [];
   const samples: Sample[] = [];
   const add = (kind: PieceKind, id: string, vine: string, node: number, z: number): number => {
@@ -227,14 +245,23 @@ export function drawOrder(plant: Plant): DrawOrder {
     return -1;
   };
   const N = pieces.length;
+  /** Where each piece stood in the previous order (-1 if it is new). */
+  const was = new Int32Array(N).fill(-1);
+  if (previous) for (let i = 0; i < N; i++) was[i] = previous.rank.get(pieces[i].key) ?? -1;
   const votes = new Map<number, Float64Array>();
+  /** Pairs of already painted pieces that come within NEAR of each other: close enough for a swap to show. */
+  const near = new Set<number>();
+  const reach = previous ? NEAR : 0;
   for (const a of samples) {
-    index.query(a.x, a.y, a.r, (o) => {
+    index.query(a.x, a.y, a.r + reach, (o) => {
       const b = o as Sample;
       if (b.piece <= a.piece) return;
       const d = Math.hypot(a.x - b.x, a.y - b.y);
       const w = Math.min(a.r, b.r, a.r + b.r - d);
-      if (w <= 0) return;
+      if (w <= 0) {
+        if (d < a.r + b.r + reach && was[a.piece] >= 0 && was[b.piece] >= 0) near.add(a.piece * N + b.piece);
+        return;
+      }
       let cls = rule(a.piece, b.piece, a, b);
       let dir = 1;
       if (cls < 0) {
@@ -278,6 +305,13 @@ export function drawOrder(plant: Plant): DrawOrder {
 
   // --- the graph of decisions
   const decisions: Decision[] = [];
+  // What the order is asked to do about each decision. Usually that is the decision itself. Between two pieces
+  // that were already painted, it is the way they were painted, unless a strong decision now says otherwise.
+  const eBehind: number[] = [];
+  const eFront: number[] = [];
+  /** How readily it is given up in a ring: by rank first, then by amount. */
+  const eRank: number[] = [];
+  const eAmt: number[] = [];
   const out: number[][] = Array.from({ length: N }, () => []);
   const waiting = new Int32Array(N);
   for (const [k, v] of votes) {
@@ -285,21 +319,80 @@ export function drawOrder(plant: Plant): DrawOrder {
     const b = k - a * N;
     for (let c = 4; c >= 0; c--) {
       if (Math.abs(v[c]) < 1e-9) continue;
-      const weight = BASE_WEIGHT[c] + Math.min(9000, Math.abs(v[c]));
-      const d: Decision = v[c] > 0 ? { behind: b, front: a, cls: CLS[c], weight } : { behind: a, front: b, cls: CLS[c], weight };
-      out[d.behind].push(decisions.length);
-      waiting[d.front]++;
-      decisions.push(d);
+      let behind = v[c] > 0 ? b : a;
+      let front = v[c] > 0 ? a : b;
+      const amount = Math.min(9000, Math.abs(v[c]));
+      decisions.push({ behind, front, cls: CLS[c], weight: BASE_WEIGHT[c] + amount });
+      let rank = NEW_RANK[c];
+      if (c < READ && was[behind] >= 0 && was[front] >= 0) {
+        // already painted, and nothing strong to say about it: it stays as it was painted
+        rank = SETTLED_RANK[was[behind] < was[front] ? c : DEPTH];
+      }
+      const conceded = was[behind] >= 0 && was[front] >= 0 && c < READ && was[behind] > was[front];
+      if (conceded) [behind, front] = [front, behind];
+      const e = eBehind.length;
+      eBehind.push(behind);
+      eFront.push(front);
+      eRank.push(rank);
+      eAmt.push(conceded ? 0 : amount);
+      out[behind].push(e);
+      waiting[front]++;
       break;
     }
   }
+  // two painted pieces that nearly touch (a shadow, an edge) also stay as they were painted, as far as that goes
+  for (const k of near) {
+    const v = votes.get(k);
+    if (v && v.some((x) => Math.abs(x) >= 1e-9)) continue;
+    const a = Math.floor(k / N);
+    const b = k - a * N;
+    const behind = was[a] < was[b] ? a : b;
+    const front = behind === a ? b : a;
+    out[behind].push(eBehind.length);
+    waiting[front]++;
+    eBehind.push(behind);
+    eFront.push(front);
+    eRank.push(SETTLED_RANK[DEPTH]);
+    eAmt.push(0);
+  }
 
   // --- paint whatever has nothing left to go behind it, farthest first
-  const tie = (i: number, j: number): number => {
+  const byDepth = (i: number, j: number): number => {
     const p = pieces[i];
     const q = pieces[j];
     return p.z - q.z || KIND_ORDER[p.kind] - KIND_ORDER[q.kind] || (vineIndex.get(p.vine) ?? 0) - (vineIndex.get(q.vine) ?? 0) || p.node - q.node || i - j;
   };
+  // With a previous order, pieces free to go in any order keep the one they had. A new piece is slotted in just
+  // behind the first old piece that has to be in front of it (so that piece is not held back), else just in
+  // front of the last old piece that has to be behind it, else next to the old piece nearest behind it in depth.
+  let place: Float64Array | null = null;
+  if (previous) {
+    place = new Float64Array(N);
+    const hi = new Float64Array(N).fill(Infinity);
+    const lo = new Float64Array(N).fill(-Infinity);
+    for (let e = 0; e < eBehind.length; e++) {
+      const x = eBehind[e];
+      const y = eFront[e];
+      if (was[x] < 0 && was[y] >= 0) hi[x] = Math.min(hi[x], was[y]);
+      if (was[y] < 0 && was[x] >= 0) lo[y] = Math.max(lo[y], was[x]);
+    }
+    // new pieces pass these on to the new pieces they are tied to (a leaf to its tendril and pitcher, and so on)
+    for (let round = 0; round < 4; round++) {
+      for (let e = 0; e < eBehind.length; e++) {
+        const x = eBehind[e];
+        const y = eFront[e];
+        if (was[x] >= 0 || was[y] >= 0) continue;
+        hi[x] = Math.min(hi[x], hi[y]);
+        lo[y] = Math.max(lo[y], lo[x]);
+      }
+    }
+    let last = -1;
+    for (const i of Array.from({ length: N }, (_, n) => n).sort(byDepth)) {
+      if (was[i] >= 0) last = was[i];
+      place[i] = was[i] >= 0 ? was[i] : hi[i] < Infinity ? hi[i] - 0.5 : lo[i] > -Infinity ? lo[i] + 0.5 : last + 0.5;
+    }
+  }
+  const tie = (i: number, j: number): number => (place ? place[i] - place[j] : 0) || byDepth(i, j);
   const heap: number[] = [];
   const push = (i: number): void => {
     heap.push(i);
@@ -340,14 +433,17 @@ export function drawOrder(plant: Plant): DrawOrder {
   const rank = new Map<string, number>();
   const pos = new Int32Array(N);
   let painted = 0;
-  const dropped = new Uint8Array(decisions.length);
+  const dropped = new Uint8Array(eBehind.length);
   const into: number[][] = Array.from({ length: N }, () => []);
-  decisions.forEach((d, e) => into[d.front].push(e));
+  eFront.forEach((f, e) => into[f].push(e));
   /**
-   * Nothing can be painted: every piece left is waiting on another. Find the
-   * rings (strongly connected groups) that wait on nothing outside themselves
-   * and, in each, release the piece whose claims from inside the ring are the
-   * weakest. Only decisions inside a ring are ever given up.
+   * Nothing can be painted: every piece left is waiting on another, so some
+   * of them wait on each other in a ring. In each group of pieces that wait
+   * on one another (a strongly connected group) the one request that is
+   * easiest to give up is given up: a new weak decision before the way two
+   * pieces were already painted, that before a reading decision, and that
+   * before attachment; within those, depth before side before tidiness, and
+   * the smaller overlap first. This is repeated until something can be painted.
    */
   const breakRings = (): void => {
     const left = (i: number): boolean => !done[i] && !queued[i];
@@ -371,7 +467,7 @@ export function drawOrder(plant: Plant): DrawOrder {
         const edges = out[v];
         if (top[1] < edges.length) {
           const e = edges[top[1]++];
-          const w = decisions[e].front;
+          const w = eFront[e];
           if (dropped[e] || !left(w)) continue;
           if (idx[w] < 0) {
             idx[w] = low[w] = counter++;
@@ -402,41 +498,38 @@ export function drawOrder(plant: Plant): DrawOrder {
     for (let gi = 0; gi < groups.length; gi++) {
       const g = groups[gi];
       if (g.length < 2) continue;
-      // a ring that still waits on something outside itself is left for a later round
-      let source = true;
-      for (const v of g) {
-        for (const e of into[v]) if (!dropped[e] && left(decisions[e].behind) && comp[decisions[e].behind] !== gi) source = false;
-        if (!source) break;
-      }
-      if (!source) continue;
       let best = -1;
-      let bestOwed = Infinity;
       for (const v of g) {
-        let w = 0;
-        for (const e of into[v]) if (!dropped[e] && left(decisions[e].behind)) w += decisions[e].weight;
-        if (w < bestOwed - 1e-9 || (Math.abs(w - bestOwed) <= 1e-9 && tie(v, best) < 0)) {
-          best = v;
-          bestOwed = w;
+        for (const e of into[v]) {
+          if (dropped[e] || comp[eBehind[e]] !== gi || !left(eBehind[e])) continue;
+          if (best < 0) {
+            best = e;
+            continue;
+          }
+          const cmp = eRank[e] - eRank[best] || eAmt[e] - eAmt[best] || tie(eFront[e], eFront[best]) || tie(eBehind[e], eBehind[best]);
+          if (cmp < 0) best = e;
         }
       }
-      for (const e of into[best]) if (!dropped[e] && left(decisions[e].behind)) dropped[e] = 1;
-      waiting[best] = 0;
-      queued[best] = 1;
-      push(best);
+      dropped[best] = 1;
+      const f = eFront[best];
+      if (--waiting[f] === 0) {
+        queued[f] = 1;
+        push(f);
+      }
     }
   };
   while (painted < N) {
-    if (!heap.length) breakRings();
+    while (!heap.length) breakRings();
     const i = pop();
     done[i] = 1;
     pos[i] = painted;
     rank.set(pieces[i].key, painted++);
     for (const e of out[i]) {
-      const d = decisions[e];
-      if (dropped[e] || done[d.front] || queued[d.front]) continue;
-      if (--waiting[d.front] === 0) {
-        queued[d.front] = 1;
-        push(d.front);
+      const f = eFront[e];
+      if (dropped[e] || done[f] || queued[f]) continue;
+      if (--waiting[f] === 0) {
+        queued[f] = 1;
+        push(f);
       }
     }
   }

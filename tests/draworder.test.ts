@@ -169,26 +169,72 @@ describe('draw order', () => {
     expect(JSON.stringify(p)).toBe(snapshot);
   });
 
-  it('mostly leaves existing overlaps alone as the plant grows', () => {
-    const p = createPlant(100, { habit: 'upright' }, DEFAULT_SOLVER);
-    addSupport(p, 'arch', 60);
-    growNodes(p, 40, DEFAULT_SOLVER);
-    let prev = drawOrder(p);
-    let flips = 0;
-    let pairs = 0;
-    for (let k = 0; k < 60; k++) {
-      growNodes(p, 1, DEFAULT_SOLVER);
-      const o = drawOrder(p);
-      for (const d of prev.decisions) {
-        const x = prev.pieces[d.behind].key;
-        const y = prev.pieces[d.front].key;
-        if (!o.rank.has(x) || !o.rank.has(y)) continue;
-        pairs++;
-        if (prev.rank.get(x)! < prev.rank.get(y)! !== o.rank.get(x)! < o.rank.get(y)!) flips++;
-      }
-      prev = o;
+  it('given the order it last painted, returns the same order', () => {
+    for (const p of [all[0], all[all.length - 2]]) {
+      const a = drawOrder(p);
+      const b = drawOrder(p, a);
+      expect([...b.rank]).toEqual([...a.rank]);
     }
-    console.log(`growth: ${flips} overlapping pairs changed order over 60 growth steps (${(flips / 60).toFixed(1)} per step, ${((100 * flips) / pairs).toFixed(2)}% of pairs per step)`);
-    expect(flips / pairs).toBeLessThan(0.01);
+  });
+
+  it('keeps pieces that are already there in the order they had as the plant grows', () => {
+    const habits: GrowthHabit[] = ['upright', 'climbing', 'arching'];
+    const total = { fresh: 0, kept: 0, pairs: 0, steps: 0 };
+    const grown: Faults = { sprouting: 0, cut: 0, stemOverPitcher: 0, stemOverBlade: 0 };
+    const scratch: Faults = { sprouting: 0, cut: 0, stemOverPitcher: 0, stemOverBlade: 0 };
+    const given = { depth: 0, side: 0, tidiness: 0, reading: 0, attachment: 0 };
+    habits.forEach((habit, i) => {
+      const p = createPlant(100 + i, { habit }, DEFAULT_SOLVER);
+      addSupport(p, 'arch', 60);
+      growNodes(p, 12, DEFAULT_SOLVER);
+      let fresh = drawOrder(p);
+      let kept = fresh;
+      /** Pairs that overlapped in `a` and are painted the other way round in `b`. */
+      const flips = (a: typeof fresh, b: typeof fresh, count: boolean): number => {
+        let n = 0;
+        for (const d of a.decisions) {
+          const x = a.pieces[d.behind].key;
+          const y = a.pieces[d.front].key;
+          if (!b.rank.has(x) || !b.rank.has(y)) continue;
+          if (count) total.pairs++;
+          if (a.rank.get(x)! < a.rank.get(y)! !== b.rank.get(x)! < b.rank.get(y)!) n++;
+        }
+        return n;
+      };
+      // the way the lab grows a plant: time passes, organs age and die, nodes are added one at a time
+      for (let k = 0; k < 110; k++) {
+        if (k % 2) advanceTime(p, 1.3, DEFAULT_SOLVER, true);
+        else growNodes(p, 1, DEFAULT_SOLVER);
+        const f = drawOrder(p);
+        const o = drawOrder(p, kept);
+        total.fresh += flips(fresh, f, false);
+        total.kept += flips(kept, o, true);
+        total.steps++;
+        fresh = f;
+        kept = o;
+      }
+      add(grown, faults(p, (kind, id) => kept.rank.get(pieceKey(kind, id))!));
+      add(scratch, faults(p, (kind, id) => fresh.rank.get(pieceKey(kind, id))!));
+      for (const k of Object.keys(given) as Array<keyof typeof given>) given[k] += kept.given[k];
+      for (const q of Object.values(p.pitchers)) {
+        expect(kept.rank.get(pieceKey('pitcher', q.id))!).toBeGreaterThan(kept.rank.get(pieceKey('leaf', q.leafId))!);
+        expect(kept.rank.get(pieceKey('tendril', q.tendrilId))!).toBeGreaterThan(kept.rank.get(pieceKey('leaf', q.leafId))!);
+      }
+    });
+    console.log(
+      `growth over ${total.steps} steps: overlapping pairs that changed order, worked out from nothing each time ${total.fresh} (${(total.fresh / total.steps).toFixed(2)} per step), ` +
+        `remembering the last order ${total.kept} (${(total.kept / total.steps).toFixed(2)} per step, ${((100 * total.kept) / total.pairs).toFixed(3)}% of pairs). ` +
+        `Faults at the end, from nothing: ${JSON.stringify(scratch)}; remembered: ${JSON.stringify(grown)}; given up: ${JSON.stringify(given)}`,
+    );
+    // far fewer changes than working the order out afresh, and under one pair per growth step
+    expect(total.kept).toBeLessThan(total.fresh * 0.4);
+    expect(total.kept / total.steps).toBeLessThan(1);
+    // and the picture it arrives at is about as good as one worked out from nothing
+    expect(grown.stemOverPitcher).toBe(0);
+    expect(grown.cut).toBeLessThanOrEqual(scratch.cut + 1);
+    expect(grown.stemOverBlade).toBeLessThanOrEqual(scratch.stemOverBlade + 2);
+    expect(grown.sprouting).toBeLessThanOrEqual(scratch.sprouting * 1.5 + 3);
+    expect(given.attachment).toBe(0);
+    expect(given.reading).toBe(0);
   });
 });
