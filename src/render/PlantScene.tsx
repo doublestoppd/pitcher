@@ -18,6 +18,7 @@ import { FlowerView } from './FlowerView';
 import { swayFor } from './animation';
 import { PitcherSwing } from './swing';
 import { bendMatrices } from './bend';
+import { drawDepths } from './drawOrder';
 import { DEFAULT_LOOK, gustAt, lightDir } from './look';
 import type { Look } from './look';
 import { LeafShadeDefs, LeafView, PitcherView, PotView, SETTLED, TendrilView, VineView, leafTransform, tendrilPath } from './views';
@@ -481,21 +482,8 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       el: <VineView key={vine.id} soilClip={`${uid}-soil`} fine={fineVines} look={look} plant={plant} vine={vine} nodeCount={vine.nodeIds.length} clock={growing ? clock : Math.round(clock * 8) / 8} selected={selectedId === vine.id} />,
     });
   }
-  // A tendril that crosses another pitcher, leaf or stem is drawn just in front of it, never half hidden behind it.
-  const tendrilLift = useMemo(() => {
-    const lift = new Map<string, number>();
-    const index = getIndex(plant);
-    for (const c of index.all) {
-      if (c.kind !== 'tendril') continue;
-      const self = plant.tendrils[c.owner];
-      const own = self?.pitcherId;
-      index.query(c.x, c.y, c.r, (o) => {
-        if (o.kind === 'tendril' || o.owner === own || o.owner === self?.leafId || Math.hypot(c.x - o.x, c.y - o.y) > c.r + o.r) return;
-        if (o.depth + 0.004 > (lift.get(c.owner) ?? -Infinity)) lift.set(c.owner, o.depth + 0.004);
-      });
-    }
-    return lift;
-  }, [plant, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  // stored depths, corrected where an organ would show inside a joint or a tendril would be cut (see render/drawOrder)
+  const order = useMemo(() => drawDepths(plant), [plant, version]); // eslint-disable-line react-hooks/exhaustive-deps
   for (const f of Object.values(plant.flowers)) {
     if (f.bornAt > clock) continue;
     items.push({ z: f.depth, el: <FlowerView key={f.id} look={look} plant={plant} flower={f} clockKey={Math.round(clock * 8) / 8} /> });
@@ -520,14 +508,14 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     const pitcherGone = lp ? pitcherDecline(plant, lp, clock) : 0;
     // growing organs follow the exact clock, dying ones a coarser one, everything else is settled and never re-rendered
     const key = clock - leaf.bornAt <= SETTLE_AGE ? clock : leafGone > 0 || pitcherGone > 0 ? Math.round(clock * 8) / 8 : SETTLED;
-    items.push({ z: leaf.depth, el: <LeafView key={leaf.id} fine={view.all || leaf.length * leaf.lengthFactor * lodK >= 90} wear={Math.min(3, Math.floor(Math.max(0, clock - leaf.bornAt) / 26))} shadeId={`${uid}-ls`} look={look} lod={leafLod} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === leaf.id} /> });
+    items.push({ z: order.leaf.get(leaf.id) ?? leaf.depth, el: <LeafView key={leaf.id} fine={view.all || leaf.length * leaf.lengthFactor * lodK >= 90} wear={Math.min(3, Math.floor(Math.max(0, clock - leaf.bornAt) / 26))} shadeId={`${uid}-ls`} look={look} lod={leafLod} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === leaf.id} /> });
     const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
     if (!t || t.bornAt > clock) continue;
-    items.push({ z: Math.max(t.depth, tendrilLift.get(t.id) ?? -Infinity), el: <TendrilView key={t.grip ? `${t.id}@${Math.round(t.grip.x)},${Math.round(t.grip.y)}` : t.id} look={look} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === t.id} /> });
+    items.push({ z: order.tendril.get(t.id) ?? t.depth, el: <TendrilView key={t.grip ? `${t.id}@${Math.round(t.grip.x)},${Math.round(t.grip.y)}` : t.id} look={look} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === t.id} /> });
     const p = t.pitcherId ? plant.pitchers[t.pitcherId] : null;
     if (!p || pitcherGone >= 1) continue;
     items.push({
-      z: p.depth,
+      z: order.pitcher.get(p.id) ?? p.depth,
       el: <PitcherView key={p.id} look={look} lod={view.all ? 0 : lodFor(p.size * lodK, 30, 10)} plant={plant} leaf={leaf} pitcher={p} appearance={p.appearance} clockKey={key} selected={selectedId === p.id} uid={uid} />,
     });
   }
