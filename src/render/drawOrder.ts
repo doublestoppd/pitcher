@@ -51,11 +51,24 @@ export function drawDepths(plant: Plant): DrawDepths {
     skipLeaf: string | null;
   }
   const joints: Joint[] = [];
+  // The collision circles of a leaf start a little way along the blade, so the sheath that clasps the
+  // stem is covered separately: one circle on the node and one halfway to the first blade circle.
+  const first = new Map<string, Circle>();
   for (const c of index.all) {
     if (c.kind !== 'leaf' || c.u > 0.24) continue;
     const l = plant.leaves[c.owner];
     if (!l) continue;
     joints.push({ x: c.x, y: c.y, r: c.r, a: () => vineZ(l.vineId), b: () => leaf.get(l.id) ?? l.depth, skipLeaf: l.id });
+    const f = first.get(l.id);
+    if (!f || c.u < f.u) first.set(l.id, c);
+  }
+  for (const l of Object.values(plant.leaves)) {
+    const clasp = 5 + plant.genome.stemThickness * (plant.vines[l.vineId]?.thicknessScale ?? 1) * 1.6;
+    const a = (): number => vineZ(l.vineId);
+    const b = (): number => leaf.get(l.id) ?? l.depth;
+    joints.push({ x: l.base.x, y: l.base.y, r: clasp, a, b, skipLeaf: l.id });
+    const f = first.get(l.id);
+    if (f) joints.push({ x: (l.base.x + f.x) / 2, y: (l.base.y + f.y) / 2, r: Math.max(clasp, f.r), a, b, skipLeaf: l.id });
   }
   for (const v of Object.values(plant.vines)) {
     if (!v.parentNodeId || !plant.vines[v.parentVineId ?? '']) continue;
@@ -72,10 +85,11 @@ export function drawDepths(plant: Plant): DrawDepths {
       const lo = Math.min(j.a(), j.b());
       const hi = Math.max(j.a(), j.b());
       if (hi - lo < 1e-6) continue;
-      index.query(j.x, j.y, j.r, (o) => {
+      index.query(j.x, j.y, j.r * 1.2, (o) => {
         if (o.kind !== 'pitcher' && o.kind !== 'leaf') return;
         if (o.owner === j.skipLeaf) return;
-        if (Math.hypot(o.x - j.x, o.y - j.y) > (o.r + j.r) * 0.8) return;
+        // a pitcher's circles stop short of its rim, lid and spur, so it counts from a little further off
+        if (Math.hypot(o.x - j.x, o.y - j.y) > (o.r + j.r) * (o.kind === 'pitcher' ? 1.1 : 0.8)) return;
         // another leaf's own base at the same node is a joint of its own, not something caught in this one
         if (o.kind === 'leaf' && o.u < 0.24) return;
         const z = zOf(o);

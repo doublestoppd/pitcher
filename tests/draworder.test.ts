@@ -22,7 +22,7 @@ function faults(p: Plant, z: Z): { caught: number; caughtPitchers: number; cut: 
     index.query(x, y, r, (o) => {
       if ((o.kind !== 'pitcher' && o.kind !== 'leaf') || o.owner === skip) return;
       if (o.kind === 'leaf' && o.u < 0.24) return;
-      if (Math.hypot(o.x - x, o.y - y) > (o.r + r) * 0.8) return;
+      if (Math.hypot(o.x - x, o.y - y) > (o.r + r) * (o.kind === 'pitcher' ? 1.1 : 0.8)) return;
       const d = o.kind === 'pitcher' ? z.pitcher(o.owner) : z.leaf(o.owner);
       if (d > lo && d < hi) caught.add(`${o.owner}|${skip ?? 'shoot'}`);
     });
@@ -32,6 +32,8 @@ function faults(p: Plant, z: Z): { caught: number; caughtPitchers: number; cut: 
     const l = p.leaves[c.owner];
     check(c.x, c.y, c.r, vineZ(l.vineId), z.leaf(l.id), l.id);
   }
+  // the sheath on the node itself, which the leaf's collision circles do not reach
+  for (const l of Object.values(p.leaves)) check(l.base.x, l.base.y, 5 + p.genome.stemThickness * p.vines[l.vineId].thicknessScale * 1.6, vineZ(l.vineId), z.leaf(l.id), l.id);
   for (const v of Object.values(p.vines)) {
     if (!v.parentNodeId || !v.parentVineId) continue;
     check(v.origin.x, v.origin.y, 7 + p.genome.stemThickness * 2, vineZ(v.parentVineId), vineZ(v.id), null);
