@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "build:standalone": "npm run build && node scripts/standalone.mjs",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "stress": "STRESS=1 vitest run tests/stress.bench.test.ts"
   },
   "dependencies": {
     "react": "^18.3.1",

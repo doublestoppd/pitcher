@@ -37,9 +37,11 @@ interface LeafProps {
   clockKey: number;
   selected: boolean;
   look?: Look;
+  /** Level of detail: 0 full, 1 simplified (small on screen), 2 minimal (tiny). */
+  lod?: number;
 }
 
-export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected, look = DEFAULT_LOOK }: LeafProps) {
+export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected, look = DEFAULT_LOOK, lod = 0 }: LeafProps) {
   const clock = clockKey === SETTLED ? FAR : clockKey;
   const c = chainPose(plant, leaf, clock);
   const colors = leafColors(plant.genome, leaf, clock - leaf.bornAt, look);
@@ -48,6 +50,23 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
   const reach = (4.1 + 2.2 * leaf.depth) * Math.min(1.6, 0.4 + look.shadow * 0.6);
   const off = rotate({ x: ld.x * reach, y: ld.y * reach }, -c.leafRot);
   const sw = 0.45 + 0.1 * leaf.depth;
+  if (lod > 0) {
+    // small on screen: flat lamina and midrib only (far fewer paths to paint)
+    return (
+      <g data-oid={leaf.id} data-kind="leaf" data-anim={`leaf:${leaf.id}`} transform={leafTransform(c.base, c.leafRot)}>
+        {lod === 1 ? (
+          <>
+            <path d={art.far} fill={colors.far} />
+            <path d={art.near} fill={colors.near} />
+          </>
+        ) : (
+          <path d={art.outline} fill={colors.near} />
+        )}
+        {(lod === 1 || selected) && <path d={art.outline} fill="none" stroke={selected ? ACCENT : colors.stroke} strokeOpacity={selected ? 1 : 0.6} strokeWidth={selected ? 1.4 : sw} />}
+        <path d={art.midrib} fill={colors.midrib} />
+      </g>
+    );
+  }
   return (
     <g data-oid={leaf.id} data-kind="leaf" data-anim={`leaf:${leaf.id}`} transform={leafTransform(c.base, c.leafRot)}>
       {leaf.depth > -0.5 && look.shadow > 0 && <path d={art.outline} fill={SHADOW} opacity={f2(Math.min(0.3, 0.1 * look.shadow))} transform={`translate(${f1(off.x)} ${f1(off.y)})`} />}
@@ -95,6 +114,7 @@ interface PitcherProps {
   selected: boolean;
   uid: string;
   look?: Look;
+  lod?: number;
 }
 
 interface ArtworkProps {
@@ -110,10 +130,11 @@ interface ArtworkProps {
   selected: boolean;
   gid: string;
   look?: Look;
+  lod?: number;
 }
 
 /** The layered pitcher artwork in unit asset space (no transform of its own). */
-export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth, lidOpen, senescence, selected, gid, look = DEFAULT_LOOK }: ArtworkProps) {
+export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth, lidOpen, senescence, selected, gid, look = DEFAULT_LOOK, lod = 0 }: ArtworkProps) {
   const art = pitcherStaticArt(pitcher, seed);
   const pal = pitcherPalette(appearance, tendrilColor, youth, senescence, pitcher.depth, look.haze);
   const ld = lightDir(look);
@@ -126,6 +147,17 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
   const lidFill = mix(pal.lid, pal.lidUnder, lidOpen * 0.85);
   const ink = '#1c1712';
   const light = '#fffdf2';
+  if (lod > 0) {
+    // small on screen: flat silhouette, mouth, rim and lid — no gradients, clips or patterns
+    return (
+      <>
+        <path d={art.outline} fill={flushed ? mix(pal.body, pal.secondary, 0.25) : appearance.pattern === 'none' ? pal.body : mix(pal.body, pal.secondary, 0.12 + 0.2 * appearance.patternDensity * (1 - youth))} stroke={selected ? ACCENT : pal.stroke} strokeOpacity={selected ? 1 : 0.7} strokeWidth={selected ? 0.02 : 0.0085} />
+        {lod === 1 && <path d={art.interior} fill={pal.interior} />}
+        <path d={art.rim} fill={pal.rim} fillRule="evenodd" />
+        <path d={lid.path} fill={lidFill} />
+      </>
+    );
+  }
   return (
     <>
       <defs>
@@ -203,7 +235,7 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
   );
 }
 
-export const PitcherView = memo(function PitcherView({ plant, leaf, pitcher, appearance, clockKey, senescence, selected, uid, look = DEFAULT_LOOK }: PitcherProps) {
+export const PitcherView = memo(function PitcherView({ plant, leaf, pitcher, appearance, clockKey, senescence, selected, uid, look = DEFAULT_LOOK, lod = 0 }: PitcherProps) {
   const clock = clockKey === SETTLED ? FAR : clockKey;
   const c = chainPose(plant, leaf, clock);
   if (!c.matrix || !c.dev) return null;
@@ -232,6 +264,7 @@ export const PitcherView = memo(function PitcherView({ plant, leaf, pitcher, app
         selected={selected}
         gid={domId(uid, pitcher.id)}
         look={look}
+        lod={lod}
       />
     </g>
   );

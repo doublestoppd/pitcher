@@ -1,11 +1,13 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { PAPER } from '../engine/color';
 import { matToSvg, smoothstep } from '../engine/geometry';
+import { matureLeaf } from '../engine/leafShape';
 import { NO_SWAY, chainPose } from '../engine/pose';
 import type { SolveDebug } from '../engine/solver';
 import { plantBounds } from '../engine/spatial';
 import { PITCHER_LIFESPAN, STEM_DURATION } from '../engine/types';
-import type { Plant, Vec } from '../engine/types';
+import type { Leaf, Plant, Vec } from '../engine/types';
 import { DebugOverlay, NO_DEBUG } from './DebugOverlay';
 import type { DebugFlags } from './DebugOverlay';
 import { swayFor } from './animation';
@@ -48,6 +50,42 @@ interface Camera {
 
 const SETTLE_AGE = 7.2;
 
+/** What the scene currently draws: a zoom bucket (for level of detail) and the world region kept in the DOM. */
+interface ViewState {
+  bucket: number;
+  region: { x0: number; y0: number; x1: number; y1: number } | null;
+  /** Draw everything at full detail (used while exporting). */
+  all: boolean;
+}
+
+interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+const boxCache = new WeakMap<Leaf, Box>();
+/** World bounds of a leaf with its tendril and pitcher (stored, mature geometry; padded for sway and shadows). */
+function chainBox(plant: Plant, leaf: Leaf): Box {
+  let b = boxCache.get(leaf);
+  if (b) return b;
+  const tip = matureLeaf(leaf).tip;
+  const pad = leaf.width * 0.7 + 14;
+  b = { x0: Math.min(leaf.base.x, tip.x) - pad, y0: Math.min(leaf.base.y, tip.y) - pad, x1: Math.max(leaf.base.x, tip.x) + pad, y1: Math.max(leaf.base.y, tip.y) + pad };
+  const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
+  if (t) {
+    const p = t.pitcherId ? plant.pitchers[t.pitcherId] : null;
+    const r = (p ? p.size * 1.5 : 10) + 12 + Math.hypot(t.restOffset.x, t.restOffset.y) * 0.35;
+    const ex = tip.x + t.restOffset.x;
+    const ey = tip.y + t.restOffset.y;
+    b = { x0: Math.min(b.x0, ex - r), y0: Math.min(b.y0, ey - r), x1: Math.max(b.x1, ex + r), y1: Math.max(b.y1, ey + r) };
+  }
+  // a leaf without its tendril yet is not cached: the tendril arrives with the same growth event, but stay safe
+  if (t) boxCache.set(leaf, b);
+  return b;
+}
+const lodFor = (screenSize: number, simple: number, minimal: number): number => (screenSize < minimal ? 2 : screenSize < simple ? 1 : 0);
+
 export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(props, ref) {
   const { plant, version, clock, uid, selectedId = null, onSelect, debug = NO_DEBUG, lastSolve = null, animate = false, showGrid = false, interactive = true, senescence = false, autoTrack = false, look = DEFAULT_LOOK, onFps } = props;
   const lookRef = useRef(look);
@@ -60,10 +98,46 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   const plantRef = useRef(plant);
   plantRef.current = plant;
 
+  const [view, setView] = useState<ViewState>({ bucket: 0, region: null, all: false });
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  /** Keep the zoom bucket and the drawn region in step with the camera (re-renders only when they change). */
+  const syncView = (): void => {
+    const c = cam.current;
+    const v = viewRef.current;
+    const bucket = Math.round(Math.log2(c.k) * 3);
+    let region = v.region;
+    if (interactive) {
+      const svg = svgRef.current;
+      const w = (svg?.clientWidth || 800) / c.k;
+      const h = (svg?.clientHeight || 600) / c.k;
+      const x0 = -c.x / c.k;
+      const y0 = -c.y / c.k;
+      if (!region || bucket !== v.bucket || x0 < region.x0 || y0 < region.y0 || x0 + w > region.x1 || y0 + h > region.y1) {
+        region = { x0: x0 - w * 0.7, y0: y0 - h * 0.7, x1: x0 + w * 1.7, y1: y0 + h * 1.7 };
+      }
+    } else region = null;
+    if (bucket !== v.bucket || region !== v.region) {
+      const next = { ...v, bucket, region };
+      viewRef.current = next;
+      setView(next);
+    }
+  };
   const applyCamera = (): void => {
     const c = cam.current;
     worldRef.current?.setAttribute('transform', `translate(${c.x.toFixed(2)} ${c.y.toFixed(2)}) scale(${c.k.toFixed(4)})`);
+    syncView();
   };
+  useEffect(() => {
+    if (!interactive) return;
+    const onResize = (): void => {
+      viewRef.current = { ...viewRef.current, region: null };
+      syncView();
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [interactive]);
 
   const fit = (): void => {
     const svg = svgRef.current;
@@ -95,6 +169,18 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       applyCamera();
     },
     exportSvg() {
+      // the export needs every organ at full detail, not just what the camera currently shows
+      const before = viewRef.current;
+      flushSync(() => setView({ ...before, all: true }));
+      try {
+        return snapshot();
+      } finally {
+        flushSync(() => setView(viewRef.current === before ? before : { ...viewRef.current, all: false }));
+      }
+    },
+  }));
+  const snapshot = (): { svg: string; width: number; height: number } => {
+    {
       const svg = svgRef.current!;
       const b = plantBounds(plantRef.current);
       const pad = 30;
@@ -119,8 +205,8 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       bg.setAttribute('fill', PAPER);
       clone.insertBefore(bg, clone.firstChild);
       return { svg: new XMLSerializer().serializeToString(clone), width: w, height: h };
-    },
-  }));
+    }
+  };
 
   // frame the plant when a new plant object arrives (and after growth if tracking)
   useLayoutEffect(() => {
@@ -307,10 +393,21 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       el: <VineView key={vine.id} look={look} plant={plant} vine={vine} nodeCount={vine.nodeIds.length} clock={growing ? clock : Math.round(clock * 8) / 8} selected={selectedId === vine.id} />,
     });
   }
+  const lodK = Math.pow(2, view.bucket / 3);
+  const region = view.all ? null : view.region;
+  let culled = 0;
   for (const leaf of Object.values(plant.leaves)) {
     if (leaf.bornAt > clock) continue;
+    if (region) {
+      const b = chainBox(plant, leaf);
+      if (b.x1 < region.x0 || b.x0 > region.x1 || b.y1 < region.y0 || b.y0 > region.y1) {
+        culled++;
+        continue;
+      }
+    }
+    const leafLod = view.all ? 0 : lodFor(leaf.length * leaf.lengthFactor * lodK, 34, 12);
     const key = clock - leaf.bornAt > SETTLE_AGE ? SETTLED : clock;
-    items.push({ z: leaf.depth, el: <LeafView key={leaf.id} look={look} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === leaf.id} /> });
+    items.push({ z: leaf.depth, el: <LeafView key={leaf.id} look={look} lod={leafLod} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === leaf.id} /> });
     const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
     if (!t || t.bornAt > clock) continue;
     items.push({ z: t.depth, el: <TendrilView key={t.id} look={look} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === t.id} /> });
@@ -319,7 +416,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     const sen = senescence ? Math.round(smoothstep(PITCHER_LIFESPAN, PITCHER_LIFESPAN + 10, clock - p.bornAt) * 20) / 20 : 0;
     items.push({
       z: p.depth,
-      el: <PitcherView key={p.id} look={look} plant={plant} leaf={leaf} pitcher={p} appearance={p.appearance} clockKey={key} senescence={sen} selected={selectedId === p.id} uid={uid} />,
+      el: <PitcherView key={p.id} look={look} lod={view.all ? 0 : lodFor(p.size * lodK, 30, 10)} plant={plant} leaf={leaf} pitcher={p} appearance={p.appearance} clockKey={key} senescence={sen} selected={selectedId === p.id} uid={uid} />,
     });
   }
   items.sort((a, b) => a.z - b.z);
@@ -345,7 +442,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   }
 
   return (
-    <svg ref={svgRef} className="scene" style={{ touchAction: 'none', background: PAPER, cursor: interactive ? 'grab' : 'default' }} width="100%" height="100%">
+    <svg ref={svgRef} className="scene" data-culled={culled} style={{ touchAction: 'none', background: PAPER, cursor: interactive ? 'grab' : 'default' }} width="100%" height="100%">
       <defs>
         <radialGradient id={`${uid}-vig`} cx="0.5" cy="0.45" r="0.75">
           <stop offset="0.55" stopColor="#f7f3e9" stopOpacity="0" />

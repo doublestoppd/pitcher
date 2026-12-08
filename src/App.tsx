@@ -487,7 +487,7 @@ export function App() {
 
               <Section title="Persistence">
                 <Row>
-                  <button onClick={() => flash(saveToStorage(plantRef.current, solver) ? 'Saved to this browser.' : 'Saving failed (storage unavailable).')}>Save plant</button>
+                  <button onClick={() => flash(saveToStorage(plantRef.current, solver) ? 'Saved to this browser.' : 'Saving failed: browser storage is unavailable or the plant is too large for it. Use Export JSON instead.')}>Save plant</button>
                   <button
                     onClick={() => {
                       const loaded = loadFromStorage();

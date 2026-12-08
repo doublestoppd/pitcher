@@ -67,6 +67,23 @@ World units with **y pointing down** (gravity is +y); the origin is the soil sur
 
 Register an `AssetDefinition` with the same id (for example `pitcher:bulbous:lower`) whose `source` is `{ kind: 'image', href }`, with `bbox` and anchors measured on the drawing. `PitcherView` already draws image-sourced assets through the same transform.
 
+## Stress test results
+
+`npm run stress` grows two seeds to 2,000 growth events and checks the engine; the renderer numbers below were measured with headless Chromium (software rendering, no GPU), so treat frame rates as a lower bound that has not been confirmed on real hardware.
+
+| Growth events | Pitchers | Solver time per event | Overlapping pitcher pairs | Deferred pitchers | Save size |
+|---|---|---|---|---|---|
+| 100 | 60–76 | 4–10 ms | 0 | 2–13 | 0.2 MB |
+| 500 | 314–376 | 6–8 ms | 0 | 55–75 | 1.1 MB |
+| 1,000 | 546–661 | 10–11 ms | 0 | 171–246 | 2.0 MB |
+| 2,000 | 901–1,051 | 14–16 ms | 0 | 506–754 | 3.9 MB |
+
+- **The engine is not the limit.** Growth cost stays near-constant per event, posing every organ of a 2,000-event plant takes about 20–27 ms, and saving or loading takes tens of milliseconds.
+- **Painting is the limit.** A CPU profile of a growth step shows about 15% JavaScript and the rest browser paint. Two renderer measures were added: level of detail (organs that are small on screen are drawn as a few flat paths) and viewport culling (organs outside the camera's surroundings are not in the DOM; exports still draw everything at full detail). Showing a whole 1,000-event plant now needs about 10,000 SVG elements instead of 40,000, and a whole 250-event plant animates at 27 fps instead of 13.
+- **Dense close-ups are still slow.** Zoomed in near the pot of a 500–1,000-event plant with wind on: about 19–23 fps, about 10 fps during automatic growth. Culling cannot help when hundreds of detailed organs really are on screen.
+- **Composition degrades with size.** No pitcher pairs overlap at any size, but the share of leaves whose pitcher is deferred rises from under 10% at 100 events to roughly 25–40% beyond 1,000, and the plants sprawl: about 4,800 px wide at 1,000 events and 8,000 px at 2,000, while staying under 1,600 px tall. Vines never stop growing and nothing supports them, so long vines run sideways in mid-air.
+- **Browser storage runs out near 2,000 events** (the save is about 2 kB per event against a quota of roughly 5 MB). JSON export has no such limit.
+
 ## Known limitations
 
 - **Image assets are untested with real artwork**, and only pitchers have the image path. Leaves bend, so a raster or hand-drawn leaf needs a mesh warp (or a set of pre-bent variants); that is not built. Per-pitcher recolouring of image assets (customisation masks) is declared in the asset type but not implemented.
@@ -78,7 +95,7 @@ Register an `AssetDefinition` with the same id (for example `pitcher:bulbous:low
 - **Vine sway is a lean, not a bend.** Each vine shears as a whole about its origin; stems do not flex along their length. With wind on, a 122-leaf plant measured 22 fps and a 32-leaf plant 36 fps in headless software rendering.
 - **Tendrils do not coil around supports.** Upper-pitcher tendrils can carry a free loop; nothing wraps the trellis, which acts only as a growth attractor.
 - **Debug overlays are drawn at rest pose**, so with animation on they do not follow the sway.
-- **Performance is paint-bound.** Growth is fast (about 7 ms per event at 48 candidates). With 116 pitchers the page measured 60 fps idle and about 30 fps with sway or automatic growth running — in headless Chromium with software rendering; a GPU-backed browser has not been measured. Sway is skipped for off-screen organs and when it would be under about half a pixel.
+- **Performance is paint-bound.** See the stress test results above.
 - **Solver settings are not part of the plant's event log.** Reproducing a plant needs the same seed, genome edits, event sequence *and* solver settings; the save file stores the settings current at save time, not their history.
 - **Genome slider edits are not logged as events**, so a plant grown with mid-life genome changes can be saved and loaded exactly, but not regrown from its seed alone.
 - **Format migration** has a version check and a hook, but only version 1 exists.
