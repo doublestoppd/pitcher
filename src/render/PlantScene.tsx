@@ -478,18 +478,19 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     const growing = clock < plant.clock || (lastNode !== null && clock - lastNode.bornAt < STEM_DURATION + 0.2);
     items.push({
       z: vine.depth - 0.002,
-      el: <VineView key={vine.id} fine={fineVines} look={look} plant={plant} vine={vine} nodeCount={vine.nodeIds.length} clock={growing ? clock : Math.round(clock * 8) / 8} selected={selectedId === vine.id} />,
+      el: <VineView key={vine.id} soilClip={`${uid}-soil`} fine={fineVines} look={look} plant={plant} vine={vine} nodeCount={vine.nodeIds.length} clock={growing ? clock : Math.round(clock * 8) / 8} selected={selectedId === vine.id} />,
     });
   }
-  // A tendril that crosses another pitcher is drawn just in front of it, never half hidden behind it.
+  // A tendril that crosses another pitcher, leaf or stem is drawn just in front of it, never half hidden behind it.
   const tendrilLift = useMemo(() => {
     const lift = new Map<string, number>();
     const index = getIndex(plant);
     for (const c of index.all) {
       if (c.kind !== 'tendril') continue;
-      const own = plant.tendrils[c.owner]?.pitcherId;
+      const self = plant.tendrils[c.owner];
+      const own = self?.pitcherId;
       index.query(c.x, c.y, c.r, (o) => {
-        if (o.kind !== 'pitcher' || o.owner === own || Math.hypot(c.x - o.x, c.y - o.y) > c.r + o.r) return;
+        if (o.kind === 'tendril' || o.owner === own || o.owner === self?.leafId || Math.hypot(c.x - o.x, c.y - o.y) > c.r + o.r) return;
         if (o.depth + 0.004 > (lift.get(c.owner) ?? -Infinity)) lift.set(c.owner, o.depth + 0.004);
       });
     }
@@ -569,6 +570,9 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
         {plain && <Vignette uid={uid} />}
         <g ref={worldRef} data-role="world">
           <LeafShadeDefs id={`${uid}-ls`} />
+          <clipPath id={`${uid}-soil`}>
+            <rect x={-20000} y={-40000} width={40000} height={40000.4} />
+          </clipPath>
           {!plain && <WorldBackdrop uid={uid} look={look} groundY={plant.scene.groundY} />}
           {grid}
           <PotView plant={plant} uid={uid} scene={plant.scene} look={look} mossy={Math.min(3, Math.floor(clock / 45))} />

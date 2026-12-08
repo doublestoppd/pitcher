@@ -408,9 +408,11 @@ interface VineProps {
   look?: Look;
   /** False when zoomed far out: bark, scars' highlights and split line weights are left out. */
   fine?: boolean;
+  /** Id of a clip path that ends at the soil line: a stem rooted in the pot must not show over the rim. */
+  soilClip?: string;
 }
 
-export const VineView = memo(function VineView({ plant, vine, clock, selected, look = DEFAULT_LOOK, fine = true }: VineProps) {
+export const VineView = memo(function VineView({ plant, vine, clock, selected, look = DEFAULT_LOOK, fine = true, soilClip }: VineProps) {
   const segs = vineSegmentsAt(plant, vine, clock);
   if (!segs.length) return null;
   const g = plant.genome;
@@ -492,7 +494,7 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected, l
     const cut = fromAngle(seg.heading + Math.PI / 2, rTip * 0.95);
     const tipLen = 9 + rTip * 3.2;
     const part = (
-      <g key={seg.node.id} data-anim={`seg:${seg.node.id}`}>
+      <g key={seg.node.id} data-anim={`seg:${seg.node.id}`} clipPath={si === 0 && soilClip && vine.parentNodeId === null ? `url(#${soilClip})` : undefined}>
         {/* the fill carries a hairline of its own colour so neighbouring internodes never show a seam */}
         <path d={polyPath(outline, true, f1)} fill={green} stroke={green} strokeWidth={0.5} strokeLinejoin="round" />
         {wood > 0.04 && <path d={polyPath(outline, true, f1)} fill={woody} opacity={f2(wood)} />}
