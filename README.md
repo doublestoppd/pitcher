@@ -10,6 +10,7 @@ npm install
 npm run dev        # development server
 npm test           # engine tests (headless, no browser)
 npm run build      # type-check + production build into dist/
+npm run build:standalone   # rebuilds nepenthes-lab.html, a single self-contained file
 ```
 
 ## What it does
