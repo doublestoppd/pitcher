@@ -67,7 +67,7 @@ input[type='number'], input[type='text'], select { background: #fbf8ef; border: 
 .props td { padding: 2px 0; font-variant-numeric: tabular-nums; word-break: break-word; }
 .empty, .muted { color: var(--muted); margin: 0; }
 h4 { margin: 8px 0 0; font-size: 12px; }
-.themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; max-height: 190px; overflow-y: auto; }
 .colors { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .colors label { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; color: var(--muted); }
 .colors input { width: 100%; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 5px; background: none; cursor: pointer; }

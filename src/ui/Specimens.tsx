@@ -90,8 +90,9 @@ export function Specimens() {
     return out;
   }, [seed]);
 
-  const rows = FAMILIES.length + 4;
-  const rowLabels = [...FAMILIES.map((f) => PITCHER_FAMILIES[f].label), 'Ornaments', 'Development', 'Themes', ''];
+  const themeRows = Math.ceil(Object.keys(PITCHER_THEMES).length / 6);
+  const rows = FAMILIES.length + 2 + themeRows;
+  const rowLabels = [...FAMILIES.map((f) => PITCHER_FAMILIES[f].label), 'Ornaments', 'Development', 'Themes', ...Array<string>(themeRows - 1).fill('')];
   const width = CELL_W * 6 + 150;
   const height = CELL_H * rows + 20;
   const tendril = createGenome(seed).tendrilColor;
