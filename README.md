@@ -2,7 +2,9 @@
 
 A standalone laboratory for the procedural plant engine behind a virtual-pet game about raising tropical pitcher plants (*Nepenthes*). This is **not the game** — it exists to develop, visualise and stress-test the growth and rendering algorithms.
 
-![Lab](docs/lab.png)
+<img src="docs/phone-first-open.png" width="200" alt="First open on a phone"> <img src="docs/phone-grown.png" width="200" alt="A grown plant on a phone"> <img src="docs/phone-closer.png" width="200" alt="A pitcher up close"> <img src="docs/phone-advanced.png" width="200" alt="The Advanced sheet on a phone">
+
+![The lab with the Advanced panel open on a desktop](docs/lab.png)
 ![Gallery](docs/gallery.png)
 ![Pitcher specimen sheet](docs/pitchers.png)
 ![One plant grown with mutation at 0.85](docs/mutation.png)
@@ -19,6 +21,17 @@ npm test           # engine tests (headless, no browser)
 npm run build      # type-check + production build into dist/
 npm run build:standalone   # rebuilds nepenthes-lab.html, a single self-contained file
 ```
+
+## Using it
+
+The page is laid out for a phone first. It opens on a young plant with one card: **Watch it grow**. After that the whole screen is the plant, with a dock of six buttons at the bottom:
+
+- **Grow / Pause** runs the plant on, **Speed** steps through 1×, 2× and 4×, **New plant** starts another seed (with a few seconds to undo it).
+- **Replay** plays the plant's life back from the seedling, **Photo** saves a picture (the phone's share sheet where there is one, a download otherwise), **Sound** turns the ambient sound on.
+- Drag to look around, pinch or scroll to zoom. The camera keeps the whole plant in view while it grows until you move it yourself; **Whole plant** hands it back.
+- Tap a pitcher (near is enough when it is small) for its name and **Look closer**.
+
+**Advanced** (top right) opens everything else: seed and growth controls, genome sliders, solver weights, debug overlays, supports, the inspector with pruning and pitcher customisation, statistics, save/load and exports, and the two extra views (*Compare seeds*, *Pitcher catalogue*). It is a sheet over the lower half of a phone screen (tap the handle at its top to make it taller) and a side panel on a wide screen. In Advanced, selection works on every organ and supports can be dragged; outside it, only pitchers respond to a tap. The welcome card is shown once per browser (*Advanced → More views → Show the welcome again*).
 
 ## What it does
 
@@ -56,7 +69,7 @@ npm run build:standalone   # rebuilds nepenthes-lab.html, a single self-containe
 - **Pruning.** Select a leaf (or its tendril or pitcher) to cut its vine just above that leaf, or select a side shoot to remove it whole. The lab shows what will be destroyed and asks for confirmation; the removed leaves, pitchers and side shoots are gone for good. Nothing that remains is altered, the cut vine never regrows from its end, and the freed length lets the plant start a new shoot — from just below the cut when it can, otherwise from the base. Cuts are recorded in the event log. A cut that removes six or more nodes wakes two buds instead of one, room permitting.
 - **Supports.** Stakes, trellis panels and arches can be added, resized and dragged sideways. A growing tip that comes within reach follows the nearest rail and does not sag while it is on one; existing stems never move. In the tests a stake takes a spreading vine from 375 px to 1,218 px tall.
 - **Life cycle.** Every leaf and pitcher is given a lifespan at birth. A pitcher browns, shrivels, closes its lid and drops, leaving its tendril bare; a leaf yellows, browns, sags, curls and drops, taking its tendril and pitcher with it. Stems stay, bare and woody. A side shoot that has lost every leaf and carries no shoots of its own dies back and is removed. The plant's allowance counts living leaves, so as old growth dies the plant starts new shoots on its own. Left alone for 1,500 plastochrons, five test seeds kept between 39 and 110 living leaves, never fewer than 11 pitchers, produced 484–731 pitchers each, and stayed under 1,600 px wide. A pitcher can be marked **Keep**: it and its leaf then never age. Ageing can be switched off per plant.
-- **Lab UI.** Seed and growth controls, genome sliders, solver weights, ten debug overlays, inspector, per-pitcher customisation with 24 colour themes (they recolour and set the pattern; shape and ornaments stay the pitcher's own), gallery mode, pitcher specimen sheet, statistics, save/load, JSON/SVG/PNG export.
+- **Lab UI.** A simple dock for everyday use (see *Using it*) and, under *Advanced*: seed and growth controls, genome sliders, solver weights, ten debug overlays, inspector, per-pitcher customisation with 24 colour themes (they recolour and set the pattern; shape and ornaments stay the pitcher's own), gallery mode, pitcher specimen sheet, statistics, save/load, JSON/SVG/PNG export.
 
 ## Layout
 
@@ -81,7 +94,7 @@ src/render/          SVG renderer (consumes plant state, decides nothing biologi
   PlantScene.tsx     scene assembly in draw order, camera, imperative sway loop, SVG export
   DebugOverlay.tsx   developer visualisations
   animation.ts       ambient sway functions
-src/ui/              control panel, inspector, gallery, specimen sheet
+src/ui/              the everyday dock and welcome card (Simple.tsx), inspector, gallery, specimen sheet
 tests/               determinism, stability, attachment, round-trip, scale
 ```
 
@@ -116,6 +129,8 @@ These measurements lift the size limits (400-node vines, 40 vines) to see how fa
 
 ## Known limitations
 
+- **The phone layout has only been tried in an emulator.** It was checked in headless Chromium emulating an iPhone 13 upright and on its side, and at 1400×900. It has not been run on a real phone: touch feel, the notch and home-bar insets, Safari's collapsing toolbar, frame rate on a real GPU, the share sheet behind *Photo* and sound on mobile are all untested. Phones start at *Detail* 0.75 to save paint time; that figure is a guess, not a measurement on a device.
+- **Pitchers shift when the view crosses the sway cut-off.** Sway is skipped when the plant is drawn very small (which a tall plant on a phone screen is), so pitchers there are drawn at rest; zooming in starts their swing and they settle up to about a pitcher's width from where they were. *Look closer* follows the pitcher while it zooms, so it lands on it, but the shift itself is still there.
 - **Image assets are untested with real artwork**, and only pitchers have the image path. Leaves bend, so a raster or hand-drawn leaf needs a mesh warp (or a set of pre-bent variants); that is not built. Per-pitcher recolouring of image assets (customisation masks) is declared in the asset type but not implemented.
 - **Flowers and light are simple.** A flower spike takes no part in placement or collision, is not counted in the plant's bounds (a tall one can poke out of *Fit plant*), sets no seed and has no effect on growth. Light is one direction for the whole scene: there is no shading of one leaf by another and no reaching out of shade. Plants regrown from the genome panel or the gallery use the default light for the regrowth. Roots below the soil are not modelled. Leaf angle, support seeking and transition pitchers changed what existing seeds grow (algorithm 0.9.0); saved plants load unchanged.
 - **Organic detail is drawn, not simulated.** Wear follows an organ's age only: nothing damages a leaf, and there is no leaf twist, tip curl or tendril kinking. A dead pitcher browns, closes and fades out; it does not stay on as a dry husk. Aerial roots and moss are decoration and take no part in growth or collision. Wear and stem detail changed what existing seeds look like but not their geometry, except tendrils that now reach a support (algorithm 0.8.0).

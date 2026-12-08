@@ -36,3 +36,24 @@ export function svgToPng(svg: string, width: number, height: number, scale = 2):
     img.src = url;
   });
 }
+
+/**
+ * Hand a file to the device's share sheet where there is one that takes files
+ * (phones: save to photos, send to a friend), otherwise download it.
+ * Resolves to how it went; a share the person cancels counts as shared.
+ */
+export async function shareOrDownload(filename: string, blob: Blob, title: string): Promise<'shared' | 'downloaded'> {
+  const file = new File([blob], filename, { type: blob.type });
+  const nav = navigator as Navigator & { canShare?: (data: { files: File[] }) => boolean };
+  const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  if (touch && nav.canShare?.({ files: [file] }) && typeof nav.share === 'function') {
+    try {
+      await nav.share({ files: [file], title });
+      return 'shared';
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') return 'shared';
+    }
+  }
+  download(filename, blob);
+  return 'downloaded';
+}

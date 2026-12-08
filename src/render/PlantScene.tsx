@@ -27,6 +27,11 @@ export interface SceneHandle {
   fit(): void;
   reset(): void;
   focus(p: Vec, zoom?: number): void;
+  /**
+   * Centre an organ as it is drawn right now (swayed and bent, not at rest) and zoom until it fills `fill` of
+   * the free view. Returns false if the organ is not on screen.
+   */
+  focusOrgan(id: string, fill?: number): boolean;
   /** Standalone SVG document of the current rendering, framed on the whole plant. */
   exportSvg(): { svg: string; width: number; height: number };
 }
@@ -49,6 +54,17 @@ interface Props {
   /** Called while the player drags a support sideways. */
   onMoveSupport?: (id: string, x: number) => void;
   onFps?: (fps: number) => void;
+  /** Screen space covered by controls on each side (px): the plant is framed in what is left. */
+  inset?: { top: number; right: number; bottom: number; left: number };
+  /** What `fit` frames: the plant with its supports (default), or the plant alone, however tall its stake is. */
+  frame?: 'all' | 'plant';
+  /**
+   * Fingers are blunt and a pitcher on a whole plant is small: when set, a tap
+   * that misses every pitcher selects the nearest one within this many pixels.
+   */
+  pitcherSlop?: number;
+  /** Called when the player moves or zooms the camera by hand. */
+  onUserCamera?: () => void;
 }
 
 interface Camera {
@@ -96,7 +112,15 @@ function chainBox(plant: Plant, leaf: Leaf): Box {
 const lodFor = (screenSize: number, simple: number, minimal: number): number => (screenSize < minimal ? 2 : screenSize < simple ? 1 : 0);
 
 export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(props, ref) {
-  const { plant, version, clock, uid, selectedId = null, onSelect, debug = NO_DEBUG, lastSolve = null, animate = false, showGrid = false, interactive = true, autoTrack = false, look = DEFAULT_LOOK, onMoveSupport, onFps } = props;
+  const { plant, version, clock, uid, selectedId = null, onSelect, debug = NO_DEBUG, lastSolve = null, animate = false, showGrid = false, interactive = true, autoTrack = false, look = DEFAULT_LOOK, onMoveSupport, onFps, inset, onUserCamera, frame: framing = 'all', pitcherSlop = 0 } = props;
+  const slopRef = useRef(pitcherSlop);
+  slopRef.current = pitcherSlop;
+  const framingRef = useRef(framing);
+  framingRef.current = framing;
+  const insetRef = useRef(inset);
+  insetRef.current = inset;
+  const userCamera = useRef(onUserCamera);
+  userCamera.current = onUserCamera;
   const lookRef = useRef(look);
   lookRef.current = look;
   const svgRef = useRef<SVGSVGElement>(null);
@@ -163,34 +187,100 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [interactive]);
 
-  const fit = (): void => {
+  /** A camera move in progress (see `fit`). */
+  const glide = useRef(0);
+  const fit = (smooth = false): void => {
     const svg = svgRef.current;
     if (!svg) return;
+    cancelAnimationFrame(glide.current);
     const w = svg.clientWidth || 800;
     const h = svg.clientHeight || 600;
-    const b = plantBounds(plantRef.current);
-    const pad = interactive ? 46 : 10;
+    const b = plantBounds(plantRef.current, framingRef.current === 'all');
+    const pad = interactive ? Math.min(46, w * 0.06) : 10;
+    const ins = insetRef.current ?? { top: 0, right: 0, bottom: 0, left: 0 };
+    // the free area is never taken to be less than a third of the view, however much the controls cover
+    const fw = Math.max(w / 3, w - ins.left - ins.right);
+    const fh = Math.max(h / 3, h - ins.top - ins.bottom);
     const bw = Math.max(60, b.maxX - b.minX);
     const bh = Math.max(60, b.maxY - b.minY);
-    const k = Math.min((w - pad * 2) / bw, (h - pad * 2) / bh, 4);
-    cam.current = { k, x: w / 2 - ((b.minX + b.maxX) / 2) * k, y: h / 2 - ((b.minY + b.maxY) / 2) * k };
-    applyCamera();
+    const k = Math.min((fw - pad * 2) / bw, (fh - pad * 2) / bh, 4);
+    const to = { k, x: ins.left + fw / 2 - ((b.minX + b.maxX) / 2) * k, y: ins.top + fh / 2 - ((b.minY + b.maxY) / 2) * k };
+    const from = { ...cam.current };
+    if (!smooth || Math.abs(Math.log(to.k / from.k)) + Math.abs(to.x - from.x) / w + Math.abs(to.y - from.y) / h < 0.004) {
+      cam.current = to;
+      applyCamera();
+      return;
+    }
+    // while the plant is followed as it grows, the camera eases to each new framing instead of jumping
+    const t0 = performance.now();
+    const step = (now: number): void => {
+      const u = Math.min(1, (now - t0) / 700);
+      const e = 1 - Math.pow(1 - u, 3);
+      cam.current = { k: from.k * Math.pow(to.k / from.k, e), x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e };
+      applyCamera();
+      if (u < 1) glide.current = requestAnimationFrame(step);
+    };
+    glide.current = requestAnimationFrame(step);
   };
 
   useImperativeHandle(ref, () => ({
-    fit,
+    fit: () => fit(true),
     reset() {
       const svg = svgRef.current;
       if (!svg) return;
+      cancelAnimationFrame(glide.current);
       cam.current = { k: 1.6, x: svg.clientWidth / 2, y: svg.clientHeight * 0.72 };
       applyCamera();
     },
     focus(p, zoom) {
       const svg = svgRef.current;
       if (!svg) return;
+      cancelAnimationFrame(glide.current);
       const k = zoom ?? Math.max(cam.current.k, 3);
-      cam.current = { k, x: svg.clientWidth / 2 - p.x * k, y: svg.clientHeight / 2 - p.y * k };
+      const ins = insetRef.current ?? { top: 0, right: 0, bottom: 0, left: 0 };
+      cam.current = { k, x: (ins.left + svg.clientWidth - ins.right) / 2 - p.x * k, y: (ins.top + svg.clientHeight - ins.bottom) / 2 - p.y * k };
       applyCamera();
+    },
+    focusOrgan(id, fill = 0.5) {
+      const svg = svgRef.current;
+      const find = (): Element | null => svg?.querySelector(`[data-oid="${CSS.escape(id)}"]`) ?? null;
+      const first = find();
+      if (!svg || !first) return false;
+      cancelAnimationFrame(glide.current);
+      const ins = insetRef.current ?? { top: 0, right: 0, bottom: 0, left: 0 };
+      const fw = Math.max(svg.clientWidth / 3, svg.clientWidth - ins.left - ins.right);
+      const fh = Math.max(svg.clientHeight / 3, svg.clientHeight - ins.top - ins.bottom);
+      const goal = { x: ins.left + fw / 2, y: ins.top + fh / 2 };
+      /** Where the organ is right now: on screen, and in world units under the current camera. */
+      const where = (el: Element): { sx: number; sy: number; wx: number; wy: number; w: number; h: number } => {
+        const r = el.getBoundingClientRect();
+        const s = svg.getBoundingClientRect();
+        const c = cam.current;
+        const sx = r.left + r.width / 2 - s.left;
+        const sy = r.top + r.height / 2 - s.top;
+        return { sx, sy, wx: (sx - c.x) / c.k, wy: (sy - c.y) / c.k, w: r.width / c.k, h: r.height / c.k };
+      };
+      const start = where(first);
+      const from = cam.current.k;
+      const to = Math.min(10, Math.max(0.2, Math.min((fw * fill) / Math.max(0.5, start.w), (fh * fill) / Math.max(0.5, start.h))));
+      // The organ is followed while the camera closes in, not aimed at once: a pitcher that was drawn
+      // at rest from far away starts to swing as soon as it is large enough to see, and is redrawn in
+      // more detail on the way, so the place it was measured at is not where it ends up.
+      let at = start;
+      const t0 = performance.now();
+      const step = (now: number): void => {
+        const u = Math.min(1, (now - t0) / 650);
+        const e = 1 - Math.pow(1 - u, 3);
+        const el = find();
+        if (el) at = where(el);
+        const k = from * Math.pow(to / from, e);
+        cam.current = { k, x: start.sx + (goal.x - start.sx) * e - at.wx * k, y: start.sy + (goal.y - start.sy) * e - at.wy * k };
+        applyCamera();
+        // a little longer than the move itself, so the swing has settled before the camera lets go
+        if (now - t0 < 1000) glide.current = requestAnimationFrame(step);
+      };
+      glide.current = requestAnimationFrame(step);
+      return true;
     },
     exportSvg() {
       // the export needs every organ at full detail, not just what the camera currently shows
@@ -238,12 +328,14 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plant]);
   useEffect(() => {
-    if (autoTrack) fit();
+    if (autoTrack) fit(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version, autoTrack]);
+  }, [version, autoTrack, framing, inset?.top, inset?.right, inset?.bottom, inset?.left]);
+  useEffect(() => () => cancelAnimationFrame(glide.current), []);
   useEffect(() => {
     if (interactive) return;
     const ro = new ResizeObserver(() => fit());
+    // (cards in the gallery: refit when the card changes size)
     if (svgRef.current) ro.observe(svgRef.current);
     return () => ro.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -268,8 +360,10 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       const f = k / c.k;
       cam.current = { k, x: p.x - (p.x - c.x) * f, y: p.y - (p.y - c.y) * f };
       applyCamera();
+      userCamera.current?.();
     };
     const down = (e: PointerEvent): void => {
+      cancelAnimationFrame(glide.current);
       svg.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, local(e));
       if (pointers.size === 1) {
@@ -295,6 +389,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
         cam.current.y += p.y - prev.y;
         moved += Math.abs(p.x - prev.x) + Math.abs(p.y - prev.y);
         applyCamera();
+        if (moved >= 5) userCamera.current?.();
       } else if (pointers.size === 2) {
         const [a, b] = Array.from(pointers.values());
         const d = Math.hypot(a.x - b.x, a.y - b.y);
@@ -308,7 +403,18 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       const dragged = dragSupport !== null;
       if (pointers.size === 0) dragSupport = null;
       if (had && pointers.size === 0 && moved < 5 && onSelect && !dragged) {
-        const hit = downTarget?.closest?.('[data-oid]') ?? null;
+        let hit = downTarget?.closest?.('[data-oid]') ?? null;
+        if (slopRef.current > 0 && hit?.getAttribute('data-kind') !== 'pitcher') {
+          let best = slopRef.current;
+          svg.querySelectorAll('[data-kind="pitcher"]').forEach((el) => {
+            const r = el.getBoundingClientRect();
+            const d = Math.hypot(Math.max(r.left - e.clientX, 0, e.clientX - r.right), Math.max(r.top - e.clientY, 0, e.clientY - r.bottom));
+            if (d < best) {
+              best = d;
+              hit = el;
+            }
+          });
+        }
         onSelect(hit ? hit.getAttribute('data-oid') : null, hit ? hit.getAttribute('data-kind') : null);
       }
     };
