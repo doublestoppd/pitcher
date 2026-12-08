@@ -436,6 +436,8 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   const bounds = useMemo(() => plantBounds(plant), [plant, version]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const items: Array<{ z: number; el: JSX.Element }> = [];
+  // the finest marks are only drawn once they are big enough on screen to be seen
+  const fineVines = view.all || Math.pow(2, view.bucket / 3) * look.detail >= 0.9;
   for (const vid of plant.vineOrder) {
     const vine = plant.vines[vid];
     if (vine.bornAt > clock) continue;
@@ -444,7 +446,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     const growing = clock < plant.clock || (lastNode !== null && clock - lastNode.bornAt < STEM_DURATION + 0.2);
     items.push({
       z: vine.depth - 0.002,
-      el: <VineView key={vine.id} look={look} plant={plant} vine={vine} nodeCount={vine.nodeIds.length} clock={growing ? clock : Math.round(clock * 8) / 8} selected={selectedId === vine.id} />,
+      el: <VineView key={vine.id} fine={fineVines} look={look} plant={plant} vine={vine} nodeCount={vine.nodeIds.length} clock={growing ? clock : Math.round(clock * 8) / 8} selected={selectedId === vine.id} />,
     });
   }
   // A tendril that crosses another pitcher is drawn just in front of it, never half hidden behind it.
@@ -481,7 +483,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     const pitcherGone = lp ? pitcherDecline(plant, lp, clock) : 0;
     // growing organs follow the exact clock, dying ones a coarser one, everything else is settled and never re-rendered
     const key = clock - leaf.bornAt <= SETTLE_AGE ? clock : leafGone > 0 || pitcherGone > 0 ? Math.round(clock * 8) / 8 : SETTLED;
-    items.push({ z: leaf.depth, el: <LeafView key={leaf.id} shadeId={`${uid}-ls`} look={look} lod={leafLod} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === leaf.id} /> });
+    items.push({ z: leaf.depth, el: <LeafView key={leaf.id} fine={view.all || leaf.length * leaf.lengthFactor * lodK >= 90} wear={Math.min(3, Math.floor(Math.max(0, clock - leaf.bornAt) / 26))} shadeId={`${uid}-ls`} look={look} lod={leafLod} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === leaf.id} /> });
     const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
     if (!t || t.bornAt > clock) continue;
     items.push({ z: Math.max(t.depth, tendrilLift.get(t.id) ?? -Infinity), el: <TendrilView key={t.id} look={look} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === t.id} /> });
@@ -533,7 +535,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
           <LeafShadeDefs id={`${uid}-ls`} />
           {!plain && <WorldBackdrop uid={uid} look={look} groundY={plant.scene.groundY} />}
           {grid}
-          <PotView plant={plant} uid={uid} scene={plant.scene} look={look} />
+          <PotView plant={plant} uid={uid} scene={plant.scene} look={look} mossy={Math.min(3, Math.floor(clock / 45))} />
           {items.map((i) => i.el)}
           <g ref={lifeRef} data-role="screen" pointerEvents="none" />
           <DebugOverlay plant={plant} flags={debug} lastSolve={lastSolve} clock={clock} version={version} />

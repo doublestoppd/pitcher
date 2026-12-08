@@ -112,7 +112,8 @@ export function tendrilHalfWidths(t: Tendril, endWidth: number, samples = TENDRI
     const k = i / samples;
     const thin = Math.min(t.widthBase, Math.max(t.widthEnd, 0.5)) * 0.7;
     const w = k < 0.5 ? lerp(t.widthBase, thin, smoothstep(0, 0.5, k)) : lerp(thin, endWidth, smoothstep(0.62, 1, k));
-    out.push(Math.max(0.3, w));
+    // a tendril is not a wire: it thickens a little again where it turns into the pitcher's stalk
+    out.push(Math.max(0.3, w) * (1 + 0.22 * Math.sin(Math.PI * smoothstep(0.55, 0.98, k))));
   }
   return out;
 }
@@ -136,7 +137,7 @@ export function chainPose(plant: Plant, leaf: Leaf, clock: number, sway: Sway = 
     // a dying leaf sags toward the ground, curls and narrows
     const sag = smoothstep(0, 1, dying);
     const down = Math.cos(pose.angle) >= 0 ? 1 : -1;
-    pose = { angle: pose.angle + down * 0.5 * sag, scale: pose.scale * (1 - 0.08 * sag), widthMul: pose.widthMul * (1 - 0.45 * sag), bendMul: pose.bendMul * (1 + 0.7 * sag) };
+    pose = { angle: pose.angle + down * 0.85 * sag, scale: pose.scale * (1 - 0.08 * sag), widthMul: pose.widthMul * (1 - 0.45 * sag), bendMul: pose.bendMul * (1 + 0.7 * sag) };
   }
   let geom: LeafLocalGeom;
   let tip: Vec;

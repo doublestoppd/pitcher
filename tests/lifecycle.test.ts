@@ -194,3 +194,25 @@ describe('mutation', () => {
     expect(Object.values(back.pitchers).every((q) => q.shape.teeth === 0 && q.shape.lidShape === 'ovate')).toBe(true);
   });
 });
+
+describe('tendrils on supports', () => {
+  it('pitcherless tendrils within reach of a rail take hold of it', () => {
+    let grips = 0;
+    let bare = 0;
+    for (const seed of [3, 8, 14, 21]) {
+      const p = createPlant(seed, { habit: 'climbing', vineLength: 40 }, DEFAULT_SOLVER);
+      addSupport(p, 'trellis', 0);
+      growNodes(p, 60, DEFAULT_SOLVER);
+      for (const t of Object.values(p.tendrils)) {
+        if (t.pitcherId) continue;
+        bare++;
+        if (t.grip) {
+          grips++;
+          expect(nearestSupport(p.scene, t.grip, 1)).not.toBeNull();
+        }
+      }
+    }
+    console.log(`tendrils on supports: ${grips} of ${bare} pitcherless tendrils took hold`);
+    expect(grips).toBeGreaterThan(3);
+  });
+});

@@ -201,7 +201,7 @@ export class Life {
       if (d.landed) {
         // the ring left by the last drop fades out
         const since = t - (d.t0 - d.wait);
-        if (since < 0.45 && !d.quiet) {
+        if (since >= 0 && since < 0.45 && !d.quiet) {
           d.ring.setAttribute('rx', (2 + since * 26).toFixed(1));
           d.ring.setAttribute('ry', (0.6 + since * 6).toFixed(1));
           d.ring.setAttribute('opacity', (0.6 * (1 - since / 0.45)).toFixed(2));

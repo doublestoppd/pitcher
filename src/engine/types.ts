@@ -8,7 +8,7 @@
  */
 
 export const DATA_FORMAT_VERSION = 4;
-export const GROWTH_ALGORITHM_VERSION = '0.7.0';
+export const GROWTH_ALGORITHM_VERSION = '0.8.0';
 
 export interface Vec {
   x: number;
@@ -228,6 +228,8 @@ export interface Tendril {
   widthEnd: number;
   bornAt: number;
   extension: number;
+  /** Point on a support rail that this (pitcherless) tendril has coiled round, if any. */
+  grip?: Vec;
 }
 
 export interface PitcherShapeParams {

@@ -52,6 +52,11 @@ function build(plant: Plant, clock: number): VineBend[] {
     if (p && p.bornAt <= clock) w += Math.pow(p.size / 55, 2) * 2.6 * Math.pow(pitcherDevAt(p, clock), 2) * (1 - 0.8 * pitcherDecline(plant, p, clock));
     own.set(leaf.nodeId, (own.get(leaf.nodeId) ?? 0) + w);
   }
+  // a tendril wound round a support holds its node almost as firmly as a tie
+  const gripped = new Set<string>();
+  for (const t of Object.values(plant.tendrils)) {
+    if (t.grip && t.bornAt + 2.2 < clock && plant.leaves[t.leafId]) gripped.add(plant.leaves[t.leafId].nodeId);
+  }
   const beyond = new Map<string, number>();
   for (let v = plant.vineOrder.length - 1; v >= 0; v--) {
     const vine = plant.vines[plant.vineOrder[v]];
@@ -78,7 +83,7 @@ function build(plant: Plant, clock: number): VineBend[] {
       const dy = n.pos.y - py;
       const len = Math.hypot(dx, dy) || 1;
       const r = stemRadius(plant, vine, n.bornAt, clock);
-      const held = nearestSupport(plant.scene, n.pos, 26) ? 7 : 1;
+      const held = nearestSupport(plant.scene, n.pos, 26) ? 7 : gripped.has(id) ? 5 : 1;
       const stiff = Math.pow(Math.max(0.8, r), 3) * held;
       // gravity turns a segment toward straight down: nothing for a vertical one, most for a level one
       let sag = (0.011 * (beyond.get(id) ?? 0) * (len / 40) * (dx / len)) / stiff;

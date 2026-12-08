@@ -461,6 +461,24 @@ function buildTendrilAndPitcher(ctx: Ctx, leaf: Leaf, r: Rng, tweak: PitcherTwea
 }
 
 /** A tendril that carries no pitcher: short, drooping, with a curled tip. */
+/**
+ * Nepenthes climb with their tendrils, not by twining stems: a tendril with no
+ * pitcher that can reach a support rail curls round it instead of dangling.
+ */
+function gripSupport(ctx: Ctx, leaf: Leaf, tendril: Tendril): void {
+  const tip = matureLeaf(leaf).tip;
+  const reach = ctx.plant.genome.tendrilLength * leaf.length * 1.15;
+  const hit = nearestSupport(ctx.plant.scene, tip, reach);
+  if (!hit || hit.dist < 6 || hit.point.y > -12) return;
+  tendril.restOffset = { x: hit.point.x - tip.x, y: hit.point.y - tip.y };
+  // arrive along the rail, heading upward, as if already winding round it
+  const up = hit.tangent.y <= 0 ? 1 : -1;
+  tendril.freeEndAngle = Math.atan2(hit.tangent.y * up, hit.tangent.x * up);
+  tendril.coil = null;
+  tendril.sag = Math.min(tendril.sag, 0.08);
+  tendril.grip = { x: hit.point.x, y: hit.point.y };
+}
+
 function buildBareTendril(ctx: Ctx, leaf: Leaf): Tendril {
   const g = ctx.plant.genome;
   const r = rngFor(ctx.plant.seed, leaf.id, 'bare-tendril');
@@ -824,6 +842,7 @@ export function solveExtension(plant: Plant, vine: Vine, solver: SolverConfig): 
   let tCs = best.tCs;
   if (!tendril && ontogeny >= 1) {
     tendril = buildBareTendril(ctx, leaf);
+    gripSupport(ctx, leaf, tendril);
     tCs = tendrilCircles(tendril, leaf, null);
   }
   leaf.tendrilId = tendril ? tendril.id : null;

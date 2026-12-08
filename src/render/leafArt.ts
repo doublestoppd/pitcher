@@ -3,6 +3,7 @@ import type { Look } from './look';
 import { adjust, darken, depthTint, lighten, mix } from '../engine/color';
 import { f1, polyPath, ribbonPath, smoothPath, smoothstep } from '../engine/geometry';
 import type { LeafLocalGeom } from '../engine/leafShape';
+import { hashString, rngFor } from '../engine/rng';
 import type { Genome, Leaf, Vec } from '../engine/types';
 
 /** Renderer-agnostic drawing instructions for one leaf, in the leaf's local frame. */
@@ -19,6 +20,18 @@ export interface LeafArt {
   sideVeins: string;
   sheen: string;
   sheenWidth: number;
+  /** Open margin lines, so the lit edge can be drawn lighter than the shaded one. */
+  edgeNear: string;
+  edgeFar: string;
+  /** Shadow in the crease beside the midrib. */
+  fold: string;
+  foldWidth: number;
+  /** Large soft patches of slightly different green. */
+  mottle: string;
+  /** Wear that comes with age ('' on young leaves): dried tip, spots. */
+  /** Ends of a gradient along the midrib over which the tip yellows then browns; null on a sound leaf. */
+  dryTip: [number, number, number, number] | null;
+  spots: string;
   colors: { near: string; far: string; stroke: string; midrib: string; vein: string; sheen: string };
 }
 
@@ -40,14 +53,37 @@ export function leafColors(genome: Genome, leaf: Leaf, age: number, look: Look =
     near: lighten(base, 0.07),
     far: darken(base, 0.16),
     stroke: darken(base, 0.42),
-    midrib: depthTint(mix(genome.tendrilColor, lighten(base, 0.5), 0.45), leaf.depth, look.haze),
+    // new growth is flushed red, and on some plants midribs and tendrils stay reddish for life
+    midrib: depthTint(mix(mix(genome.tendrilColor, lighten(base, 0.5), 0.45), '#b4554a', (hashString(genome.leafColor) % 3 === 0 ? 0.3 : 0.04) + youth * 0.3) , leaf.depth, look.haze),
     vein: darken(base, 0.3),
     sheen: lighten(base, 0.55),
   };
 }
 
-export function buildLeafArt(geom: LeafLocalGeom, leaf: Leaf, colors: LeafArt['colors'], tipHalfWidth = 0.3, stemR = 0): LeafArt {
+export function buildLeafArt(geom: LeafLocalGeom, leaf: Leaf, colors: LeafArt['colors'], tipHalfWidth = 0.3, stemR = 0, wear = 0): LeafArt {
   const n = geom.mid.length;
+  // No real leaf has a ruled edge: each margin undulates a little in its own way, more so with age,
+  // and now and then something has taken a bite out of it.
+  const r = rngFor(0, leaf.id, 'art');
+  const amp = 0.04 + 0.02 * Math.min(2, wear);
+  const wavy = (side: Vec[], ph: number): Vec[] =>
+    side.map((p, i) => {
+      if (i === 0 || i >= n - 1) return p;
+      const u = geom.us[i];
+      const k = 1 + amp * (Math.sin(u * 13 + ph) * 0.6 + Math.sin(u * 29 + ph * 2.3) * 0.4) * Math.min(1, u * 6);
+      return { x: geom.mid[i].x + (p.x - geom.mid[i].x) * k, y: geom.mid[i].y + (p.y - geom.mid[i].y) * k };
+    });
+  const nearPts = wavy(geom.near, r.next() * 6.28);
+  const farPts = wavy(geom.far, r.next() * 6.28);
+  const bitten = r.next() < 0.1 + 0.1 * wear;
+  const biteAt = 5 + Math.floor(r.next() * Math.max(1, n - 10));
+  const biteSide = r.next() < 0.5 ? nearPts : farPts;
+  if (bitten && wear > 0 && biteAt + 1 < n - 2) {
+    for (const [j, pull] of [[biteAt, 0.4], [biteAt + 1, 0.22]] as const) {
+      biteSide[j] = { x: geom.mid[j].x + (biteSide[j].x - geom.mid[j].x) * (1 - pull), y: geom.mid[j].y + (biteSide[j].y - geom.mid[j].y) * (1 - pull) };
+    }
+  }
+  geom = { ...geom, near: nearPts, far: farPts };
   const outlinePts = geom.near.concat(geom.far.slice(0, n - 1).reverse());
   const outline = smoothPath(outlinePts, true, f1);
   const near = smoothPath(geom.near, false, f1) + polyPath(geom.mid.slice().reverse(), false, f1).replace('M', 'L') + 'Z';
@@ -120,6 +156,26 @@ export function buildLeafArt(geom: LeafLocalGeom, leaf: Leaf, colors: LeafArt['c
       sideVeins += `M${f1(m.x)} ${f1(m.y)}L${f1(m.x + (b.x - m.x) * 0.9)} ${f1(m.y + (b.y - m.y) * 0.9)}`;
     }
   }
+  const blob = (c: Vec, rx: number, ry: number): string => `M${f1(c.x - rx)} ${f1(c.y)}a${f1(rx)} ${f1(ry)} 0 1 0 ${f1(rx * 2)} 0a${f1(rx)} ${f1(ry)} 0 1 0 ${f1(-rx * 2)} 0Z`;
+  const onBlade = (u: number, v: number): Vec => {
+    const i = Math.max(1, Math.min(n - 2, Math.round(u * (n - 1))));
+    const k = geom.halfW[i] * (v >= 0 ? leaf.faceNear : leaf.faceFar) * v;
+    return { x: geom.mid[i].x + geom.nrm[i].x * k, y: geom.mid[i].y + geom.nrm[i].y * k };
+  };
+  let mottle = '';
+  for (let i = 0; i < 3; i++) mottle += blob(onBlade(0.2 + r.next() * 0.6, r.spread() * 0.6), maxW * (0.5 + r.next() * 0.9), maxW * (0.18 + r.next() * 0.2));
+  let dryTip: [number, number, number, number] | null = null;
+  let spots = '';
+  if (wear > 0) {
+    if (r.next() < 0.25 + 0.2 * wear) {
+      const from = Math.max(2, Math.round((n - 1) * (1 - 0.04 - 0.03 * wear - r.next() * 0.04)));
+      const a = geom.mid[Math.max(1, from - 2)];
+      const b = geom.mid[n - 1];
+      dryTip = [a.x, a.y, b.x, b.y];
+    }
+    const count = Math.floor(r.next() * (1.5 + 2 * wear));
+    for (let i = 0; i < count; i++) spots += blob(onBlade(0.15 + r.next() * 0.75, r.spread() * 0.85), 0.6 + r.next() * 1.6, 0.5 + r.next() * 1.2);
+  }
   const sheenPts = along(0.5, leaf.faceNear, 1).slice(2, -3);
   return {
     outline,
@@ -132,6 +188,13 @@ export function buildLeafArt(geom: LeafLocalGeom, leaf: Leaf, colors: LeafArt['c
     sideVeins,
     sheen: sheenPts.length > 2 ? smoothPath(sheenPts, false, f1) : '',
     sheenWidth: maxW * leaf.faceNear * 0.42,
+    edgeNear: smoothPath(geom.near, false, f1),
+    edgeFar: smoothPath(geom.far, false, f1),
+    fold: leaf.faceFar > 0.4 ? smoothPath(along(0.1, leaf.faceFar, -1), false, f1) : '',
+    foldWidth: maxW * 0.14,
+    mottle,
+    dryTip,
+    spots,
     colors,
   };
 }
