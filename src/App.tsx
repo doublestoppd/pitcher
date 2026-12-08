@@ -11,7 +11,8 @@ import type { Genome, GrowthHabit, Pitcher, Plant, SolverConfig } from './engine
 import { NO_DEBUG } from './render/DebugOverlay';
 import type { DebugFlags } from './render/DebugOverlay';
 import { DEFAULT_LOOK } from './render/look';
-import type { Look } from './render/look';
+import type { BackdropStyle, Look } from './render/look';
+import { BACKDROP_STYLES } from './render/Backdrop';
 import { PlantScene } from './render/PlantScene';
 import type { SceneHandle } from './render/PlantScene';
 import { download, svgToPng } from './render/exporters';
@@ -508,7 +509,20 @@ export function App() {
                   ))}
                   <Toggle label="Grid" checked={grid} onChange={setGrid} />
                   <Toggle label="Ambient animation" checked={animate} onChange={setAnimate} />
-                  <Toggle label="Scene backdrop" checked={look.backdrop} onChange={(v) => setLook((l) => ({ ...l, backdrop: v }))} />
+                  <Toggle label="Flies, drips and dust" checked={look.life} onChange={(v) => setLook((l) => ({ ...l, life: v }))} />
+                  <Toggle label="Sound" checked={look.sound} onChange={(v) => setLook((l) => ({ ...l, sound: v }))} />
+                </div>
+                <label className="slider">
+                  <span className="slider-label">Backdrop</span>
+                  <select value={look.backdrop} onChange={(e) => setLook((l) => ({ ...l, backdrop: e.target.value as BackdropStyle }))}>
+                    {BACKDROP_STYLES.map(([id, label]) => (
+                      <option key={id} value={id}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="toggles">
                 </div>
                 <Slider label="Light direction" min={-70} max={70} step={1} value={look.lightAngle} onChange={(v) => setLook((l) => ({ ...l, lightAngle: v }))} format={(v) => (v < -2 ? `${(-v).toFixed(0)}° left` : v > 2 ? `${v.toFixed(0)}° right` : 'overhead')} />
                 <Slider label="Shadows" min={0} max={2.5} step={0.05} value={look.shadow} onChange={(v) => setLook((l) => ({ ...l, shadow: v }))} />

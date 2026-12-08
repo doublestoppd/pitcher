@@ -435,7 +435,7 @@ export function lidArt(p: Pitcher, open: number, seed: number): LidArt {
   const minor = (m.b * 1.1 + m.rim * 0.4) * (kind === 'narrow' ? 0.6 : 1) * (1 - open) + length * broad * open;
   // ovate: broadest a third of the way from the hinge; round: near-circular; narrow: a strap; heart: deeply lobed at the hinge
   const bias = kind === 'round' ? 0.95 : kind === 'heart' ? 0.5 : 0.62;
-  const lobes = kind === 'heart' ? 0.55 : kind === 'round' ? 0.1 : 0.2;
+  const lobes = kind === 'heart' ? 0.36 : kind === 'round' ? 0.1 : 0.2;
   const width = (t: number): number => minor * (Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(t, bias))), kind === 'round' ? 0.55 : 0.7) + lobes * (1 - t) * (1 - t) * Math.min(1, t * 14));
   const at = (t: number, vv: number): Vec => {
     const w = width(t) * vv;

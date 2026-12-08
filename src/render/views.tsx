@@ -333,61 +333,69 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected, l
   const g = plant.genome;
   const green = depthTint(g.stemColor, vine.depth, look.haze);
   const woody = depthTint(mix(g.stemColor, '#6d5a41', 0.72), vine.depth, look.haze);
-  const pts: Vec[] = [];
-  const widths: number[] = [];
-  const overlays: JSX.Element[] = [];
-  let marks = '';
+  const young = depthTint(mix(g.stemColor, g.leafYoungColor, 0.6), vine.depth, look.haze);
+  const edge = selected ? ACCENT : darken(green, 0.4);
+  const litFirst = lightDir(look).x >= 0;
   const firstBorn = segs[0].node.bornAt;
   let rPrev = stemRadius(plant, vine, firstBorn, clock) * (vine.kind === 'lateral' ? 0.9 : 1.12);
   const STEPS = 7;
-  segs.forEach((seg, si) => {
+  // One group per internode, so each can turn about its own joint when the stem bends (see render/bend).
+  const parts = segs.map((seg, si) => {
     const isLast = si === segs.length - 1;
     const r = stemRadius(plant, vine, seg.node.bornAt, clock) * (isLast ? 0.8 : 1);
-    const segPts: Vec[] = [];
-    const segW: number[] = [];
-    for (let i = si === 0 ? 0 : 1; i <= STEPS; i++) {
-      const t = i / STEPS;
-      const p = cubic(seg.p0, seg.c1, seg.c2, seg.p3, t);
-      const w = rPrev + (r - rPrev) * t;
-      pts.push(p);
-      widths.push(w);
-    }
+    const pts: Vec[] = [];
+    const w: number[] = [];
     for (let i = 0; i <= STEPS; i++) {
       const t = i / STEPS;
-      segPts.push(cubic(seg.p0, seg.c1, seg.c2, seg.p3, t));
-      segW.push((rPrev + (r - rPrev) * t) * 0.98);
+      pts.push(cubic(seg.p0, seg.c1, seg.c2, seg.p3, t));
+      w.push(rPrev + (r - rPrev) * t);
     }
+    const outline = ribbonOutline(pts, w);
+    const a = outline.slice(0, pts.length);
+    const b = outline.slice(pts.length).reverse();
+    const lit = litFirst ? a : b;
+    const dim = litFirst ? b : a;
+    const inset = (side: Vec[], f: number): string => polyPath(side.map((p, i) => ({ x: pts[i].x + (p.x - pts[i].x) * f, y: pts[i].y + (p.y - pts[i].y) * f })), false, f1);
     const wood = smoothstep(7, 42, clock - seg.node.bornAt) * 0.8;
-    if (wood > 0.04) overlays.push(<path key={seg.node.id} d={ribbonPath(segPts, segW, f1)} fill={woody} opacity={f2(wood)} />);
     // node: a slight collar where the leaf clasps the stem
     const n = fromAngle(seg.heading + Math.PI / 2, r * 1.12);
-    marks += `M${f1(seg.p3.x - n.x)} ${f1(seg.p3.y - n.y)}L${f1(seg.p3.x + n.x)} ${f1(seg.p3.y + n.y)}`;
+    const rTip = r;
+    const cut = fromAngle(seg.heading + Math.PI / 2, rTip * 0.95);
+    const tipLen = 9 + rTip * 3.2;
+    const part = (
+      <g key={seg.node.id} data-anim={`seg:${seg.node.id}`}>
+        {/* the fill carries a hairline of its own colour so neighbouring internodes never show a seam */}
+        <path d={polyPath(outline, true, f1)} fill={green} stroke={green} strokeWidth={0.5} strokeLinejoin="round" />
+        {wood > 0.04 && <path d={polyPath(outline, true, f1)} fill={woody} opacity={f2(wood)} />}
+        <path d={polyPath(a, false, f1) + polyPath(b, false, f1)} fill="none" stroke={edge} strokeWidth={selected ? 1.4 : 0.5} strokeLinecap="round" strokeLinejoin="round" />
+        <path d={inset(dim, 0.55)} fill="none" stroke="#1c2414" strokeOpacity={0.22} strokeWidth={f1(Math.max(0.8, r * 0.55))} />
+        <path d={inset(lit, 0.4)} fill="none" stroke={lighten(green, 0.6)} strokeOpacity={0.34} strokeWidth={f1(Math.max(0.7, r * 0.3))} />
+        <path d={`M${f1(seg.p3.x - n.x)} ${f1(seg.p3.y - n.y)}L${f1(seg.p3.x + n.x)} ${f1(seg.p3.y + n.y)}`} stroke={darken(green, 0.5)} strokeOpacity={0.35} strokeWidth={0.7} strokeLinecap="round" />
+        {isLast && vine.pruned && segs.length === vine.nodeIds.length && (
+          <path d={`M${f1(seg.p3.x - cut.x)} ${f1(seg.p3.y - cut.y)}L${f1(seg.p3.x + cut.x)} ${f1(seg.p3.y + cut.y)}`} stroke="#e6dcc0" strokeWidth={Math.max(1.4, rTip * 0.7)} strokeLinecap="round" />
+        )}
+        {isLast && (vine.active || segs.length < vine.nodeIds.length) && (
+          // the growing tip: a furled spear of the next leaf
+          <path
+            d={ribbonPath(
+              [0, 0.35, 0.7, 1].map((t) => add(seg.p3, fromAngle(seg.heading + 0.12 * t, tipLen * t))),
+              [rTip, rTip * 0.95, rTip * 0.6, 0.15],
+              f1,
+            )}
+            fill={young}
+            stroke={darken(young, 0.35)}
+            strokeWidth={0.4}
+            strokeLinejoin="round"
+          />
+        )}
+      </g>
+    );
     rPrev = r;
+    return part;
   });
-  const last = { pos: segs[segs.length - 1].p3, heading: segs[segs.length - 1].heading };
-  const rTip = widths[widths.length - 1];
-  // the growing tip: a furled spear of the next leaf
-  const cut = fromAngle(last.heading + Math.PI / 2, rTip * 0.95);
-  const tipLen = 9 + rTip * 3.2;
-  const tipPts = [0, 0.35, 0.7, 1].map((t) => add(last.pos, fromAngle(last.heading + 0.12 * t, tipLen * t)));
-  const tipPath = ribbonPath(tipPts, [rTip, rTip * 0.95, rTip * 0.6, 0.15], f1);
-  const outline = ribbonOutline(pts, widths);
-  const lit = lightDir(look).x >= 0 ? outline.slice(0, pts.length) : outline.slice(pts.length).reverse();
-  const highlight = polyPath(lit.map((p, i) => ({ x: pts[i].x + (p.x - pts[i].x) * 0.4, y: pts[i].y + (p.y - pts[i].y) * 0.4 })), false, f1);
-  const dim = lightDir(look).x >= 0 ? outline.slice(pts.length).reverse() : outline.slice(0, pts.length);
-  const shadeLine = polyPath(dim.map((p, i) => ({ x: pts[i].x + (p.x - pts[i].x) * 0.55, y: pts[i].y + (p.y - pts[i].y) * 0.55 })), false, f1);
-  const young = depthTint(mix(g.stemColor, g.leafYoungColor, 0.6), vine.depth, look.haze);
   return (
-    <g data-oid={vine.id} data-kind="vine" data-anim={`vine:${vine.id}`}>
-      <path d={polyPath(outline, true, f1)} fill={green} stroke={selected ? ACCENT : darken(green, 0.4)} strokeWidth={selected ? 1.4 : 0.5} strokeLinejoin="round" />
-      {overlays}
-      <path d={shadeLine} fill="none" stroke="#1c2414" strokeOpacity={0.22} strokeWidth={Math.max(0.8, widths[0] * 0.55)} strokeLinecap="round" />
-      <path d={highlight} fill="none" stroke={lighten(green, 0.6)} strokeOpacity={0.34} strokeWidth={Math.max(0.7, widths[0] * 0.3)} strokeLinecap="round" />
-      <path d={marks} fill="none" stroke={darken(green, 0.5)} strokeOpacity={0.35} strokeWidth={0.7} strokeLinecap="round" />
-      {vine.pruned && segs.length === vine.nodeIds.length && (
-        <path d={`M${f1(last.pos.x - cut.x)} ${f1(last.pos.y - cut.y)}L${f1(last.pos.x + cut.x)} ${f1(last.pos.y + cut.y)}`} stroke="#e6dcc0" strokeWidth={Math.max(1.4, rTip * 0.7)} strokeLinecap="round" />
-      )}
-      {(vine.active || segs.length < vine.nodeIds.length) && <path d={tipPath} fill={young} stroke={darken(young, 0.35)} strokeWidth={0.4} strokeLinejoin="round" />}
+    <g data-oid={vine.id} data-kind="vine">
+      {parts}
     </g>
   );
 });

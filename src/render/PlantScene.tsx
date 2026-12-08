@@ -8,11 +8,14 @@ import type { SolveDebug } from '../engine/solver';
 import { getIndex, plantBounds } from '../engine/spatial';
 import { STEM_DURATION } from '../engine/types';
 import type { Leaf, Plant, Vec } from '../engine/types';
-import { Vignette, WorldBackdrop, wallStyle } from './Backdrop';
+import { FarBackdrop, Vignette, WALL, WorldBackdrop, glowStyle } from './Backdrop';
+import { AmbientAudio } from './ambientAudio';
+import { Life } from './life';
 import { DebugOverlay, NO_DEBUG } from './DebugOverlay';
 import type { DebugFlags } from './DebugOverlay';
 import { swayFor } from './animation';
-import { DEFAULT_LOOK, gustAt, vineSwayMatrices } from './look';
+import { bendMatrices } from './bend';
+import { DEFAULT_LOOK, gustAt, lightDir } from './look';
 import type { Look } from './look';
 import { LeafShadeDefs, LeafView, PitcherView, PotView, SETTLED, TendrilView, VineView, leafTransform, tendrilPath } from './views';
 
@@ -94,6 +97,9 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   lookRef.current = look;
   const svgRef = useRef<SVGSVGElement>(null);
   const worldRef = useRef<SVGGElement>(null);
+  const farRef = useRef<SVGSVGElement>(null);
+  const lifeRef = useRef<SVGGElement>(null);
+  const audio = useRef<AmbientAudio | null>(null);
   const cam = useRef<Camera>({ x: 0, y: 0, k: 1 });
   const clockRef = useRef(clock);
   clockRef.current = clock;
@@ -128,6 +134,18 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   const applyCamera = (): void => {
     const c = cam.current;
     worldRef.current?.setAttribute('transform', `translate(${c.x.toFixed(2)} ${c.y.toFixed(2)}) scale(${c.k.toFixed(4)})`);
+    const far = farRef.current;
+    if (far) {
+      // the far backdrop follows the camera only a little: cheap parallax, and it never needs repainting
+      const svg = svgRef.current;
+      const w = svg?.clientWidth || 800;
+      const h = svg?.clientHeight || 600;
+      const lim = (v: number, m: number): number => Math.max(-m, Math.min(m, v));
+      const dx = lim((c.x - w / 2) * 0.035, w * 0.045);
+      const dy = lim((c.y - h * 0.72) * 0.035, h * 0.045);
+      const zoom = 1 + lim(Math.log2(Math.max(0.05, c.k)) * 0.03, 0.09);
+      far.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${zoom.toFixed(3)})`;
+    }
     syncView();
   };
   useEffect(() => {
@@ -309,6 +327,18 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   }, [interactive, onSelect, onMoveSupport]);
 
   /* ---------------------------------------------------------- animation */
+  const lifeOn = look.life && interactive;
+  // sound starts only from the player's own toggle, and stops with the animation
+  useEffect(() => {
+    if (!look.sound || !animate || !interactive) return;
+    const a = new AmbientAudio();
+    a.start();
+    audio.current = a;
+    return () => {
+      a.stop();
+      audio.current = null;
+    };
+  }, [look.sound, animate, interactive]);
   // Ambient sway is applied imperatively (no React re-render per frame): each
   // chain is re-posed top-down and written straight to the three DOM nodes.
   const anim = useRef(new Map<string, Element>());
@@ -330,12 +360,13 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       const x1 = x0 + (svg?.clientWidth ?? 0) / k;
       const y1 = y0 + (svg?.clientHeight ?? 0) / k;
       const wind = lookRef.current.wind;
-      // whole vines lean in the wind; everything on a vine is drawn under that vine's matrix
-      const sway = t === null || wind <= 0 ? null : vineSwayMatrices(p, t, wind);
-      for (const id of p.vineOrder) {
-        const el = els.get(`vine:${id}`);
+      // stems bend joint by joint; everything at a node is drawn under that node's matrix
+      const sway = t === null ? null : bendMatrices(p, c, t, wind);
+      for (const id of Object.keys(p.nodes)) {
+        const el = els.get(`seg:${id}`);
         if (!el) continue;
-        if (sway) el.setAttribute('transform', matToSvg(sway.get(id)!));
+        const m = sway?.get(id);
+        if (m) el.setAttribute('transform', matToSvg(m));
         else el.removeAttribute('transform');
       }
       for (const leaf of Object.values(p.leaves)) {
@@ -348,7 +379,8 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
         if (!lg) continue;
         const amount = Math.min(1, (c - leaf.bornAt) / 3) * wind * (0.6 + 0.8 * (t === null ? 0 : gustAt(t, leaf.base.x)));
         const ch = chainPose(p, leaf, c, t === null || wind <= 0 ? NO_SWAY : swayFor(leaf.id, t, leaf.length, amount));
-        const vm = sway ? matToSvg(sway.get(leaf.vineId)!) : null;
+        const nm = sway?.get(leaf.nodeId);
+        const vm = nm ? matToSvg(nm) : null;
         lg.setAttribute('transform', (vm ? vm + ' ' : '') + leafTransform(ch.base, ch.leafRot));
         if (ch.tendril) {
           const te = els.get(`tendril:${leaf.id}`);
@@ -362,6 +394,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       }
     };
     if (!animate) return;
+    const life = lifeOn && lifeRef.current ? new Life(lifeRef.current) : null;
     let raf = 0;
     let frames = 0;
     let last = performance.now();
@@ -372,6 +405,17 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       const visible = cam.current.k * 1.4 > 0.6;
       skip = !skip && (lookRef.current.detail < 0.95 || Object.keys(plantRef.current.leaves).length > 90);
       if (visible && !skip) pose(ms / 1000);
+      const lk = lookRef.current;
+      if (life && !skip) {
+        const svg = svgRef.current;
+        const k = cam.current.k;
+        const view = { cx: ((svg?.clientWidth ?? 0) / 2 - cam.current.x) / k, cy: ((svg?.clientHeight ?? 0) / 2 - cam.current.y) / k, k };
+        const loud = life.step(ms / 1000, plantRef.current, clockRef.current, lk.wind, view, {
+          onDrip: (x, strength) => audio.current?.drip(((x - view.cx) * k) / Math.max(200, svg?.clientWidth ?? 800) * 2, strength),
+        });
+        audio.current?.setBuzz(loud);
+      }
+      audio.current?.setWind(gustAt(ms / 1000, 0), lk.wind);
       frames++;
       if (ms - last >= 1000) {
         onFps?.((frames * 1000) / (ms - last));
@@ -384,8 +428,9 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     return () => {
       cancelAnimationFrame(raf);
       pose(null); // return every organ to its rest pose
+      life?.dispose();
     };
-  }, [animate, onFps]);
+  }, [animate, onFps, lifeOn]);
 
   /* -------------------------------------------------------------- scene */
   const bounds = useMemo(() => plantBounds(plant), [plant, version]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -469,25 +514,31 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     );
   }
 
+  const plain = look.backdrop === 'paper';
   return (
-    <svg ref={svgRef} className="scene" data-culled={culled} style={{ touchAction: 'none', ...(look.backdrop ? wallStyle(look) : { background: PAPER }), cursor: interactive ? 'grab' : 'default' }} width="100%" height="100%">
-      {!look.backdrop && (
-        <defs>
-          <radialGradient id={`${uid}-vig`} cx="0.5" cy="0.45" r="0.75">
-            <stop offset="0.55" stopColor="#f7f3e9" stopOpacity="0" />
-            <stop offset="1" stopColor="#d8cfba" stopOpacity="0.55" />
-          </radialGradient>
-        </defs>
-      )}
-      {!look.backdrop && <Vignette uid={uid} />}
-      <g ref={worldRef} data-role="world">
-        <LeafShadeDefs id={`${uid}-ls`} />
-        {look.backdrop && <WorldBackdrop plant={plant} uid={uid} look={look} groundY={plant.scene.groundY} />}
-        {grid}
-        <PotView plant={plant} uid={uid} scene={plant.scene} look={look} />
-        {items.map((i) => i.el)}
-        <DebugOverlay plant={plant} flags={debug} lastSolve={lastSolve} clock={clock} version={version} />
-      </g>
-    </svg>
+    <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', background: plain ? PAPER : WALL }}>
+      {!plain && <FarBackdrop ref={farRef} style={look.backdrop} seed={plant.seed} uid={uid} fromLeft={lightDir(look).x >= 0} />}
+      {!plain && <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', ...glowStyle(look) }} />}
+      <svg ref={svgRef} className="scene" data-culled={culled} style={{ touchAction: 'none', cursor: interactive ? 'grab' : 'default' }} width="100%" height="100%">
+        {plain && (
+          <defs>
+            <radialGradient id={`${uid}-vig`} cx="0.5" cy="0.45" r="0.75">
+              <stop offset="0.55" stopColor="#f7f3e9" stopOpacity="0" />
+              <stop offset="1" stopColor="#d8cfba" stopOpacity="0.55" />
+            </radialGradient>
+          </defs>
+        )}
+        {plain && <Vignette uid={uid} />}
+        <g ref={worldRef} data-role="world">
+          <LeafShadeDefs id={`${uid}-ls`} />
+          {!plain && <WorldBackdrop uid={uid} look={look} groundY={plant.scene.groundY} />}
+          {grid}
+          <PotView plant={plant} uid={uid} scene={plant.scene} look={look} />
+          {items.map((i) => i.el)}
+          <g ref={lifeRef} data-role="screen" pointerEvents="none" />
+          <DebugOverlay plant={plant} flags={debug} lastSolve={lastSolve} clock={clock} version={version} />
+        </g>
+      </svg>
+    </div>
   );
 });

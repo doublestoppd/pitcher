@@ -1,63 +1,304 @@
-import { memo } from 'react';
-import { f1 } from '../engine/geometry';
+import { forwardRef, memo } from 'react';
+import { f1, smoothPath } from '../engine/geometry';
 import { rngFor } from '../engine/rng';
-import type { Plant } from '../engine/types';
+import type { Rng } from '../engine/rng';
+import type { Vec } from '../engine/types';
 import { lightDir } from './look';
-import type { Look } from './look';
+import type { BackdropStyle, Look } from './look';
 
 /**
- * Scene dressing behind the plant: a softly lit wall (screen space) and, in
- * world space, out-of-focus greenery and the surface the pot stands on.
- * Render-only — nothing here is plant data, and the solver never sees it.
+ * Scene dressing behind the plant. Render-only: nothing here is plant data and
+ * the solver never sees it.
+ *
+ * The far backdrop is its own SVG element behind the plant's SVG, drawn once
+ * per plant and style and then only moved (a small parallax shift), so it adds
+ * no paint work while the plant sways. The tabletop is in world space because
+ * the pot stands on it.
  */
 
-/**
- * The wall is plain CSS on the scene element (a lit gradient and a soft inner
- * vignette), so it costs nothing to repaint while the plant moves.
- */
-export function wallStyle(look: Look): { background: string; boxShadow: string } {
+export const BACKDROP_STYLES: Array<[BackdropStyle, string]> = [
+  ['conservatory', 'Conservatory windows'],
+  ['mist', 'Rainforest mist'],
+  ['wallpaper', 'Botanical wallpaper'],
+  ['wall', 'Plain lit wall'],
+  ['paper', 'Paper (no backdrop)'],
+];
+
+const W = 1600;
+const H = 1000;
+
+/** Soft wash of light and a vignette, drawn over the far backdrop. */
+export function glowStyle(look: Look): { background: string; boxShadow: string } {
   const x = lightDir(look).x >= 0 ? '20%' : '80%';
   return {
-    background: `radial-gradient(ellipse 75% 75% at ${x} 10%, rgba(255,251,234,0.9), rgba(255,248,224,0.3) 45%, rgba(255,248,224,0) 100%), linear-gradient(#f4efe2, #e6dcc6)`,
+    background: `radial-gradient(ellipse 75% 75% at ${x} 10%, rgba(255,251,234,0.75), rgba(255,248,224,0.22) 45%, rgba(255,248,224,0) 100%)`,
     boxShadow: 'inset 0 0 170px rgba(88, 78, 52, 0.3)',
   };
 }
+
+export const WALL = 'linear-gradient(#f4efe2, #e6dcc6)';
 
 export function Vignette({ uid }: { uid: string }) {
   return <rect data-role="screen" width="100%" height="100%" fill={`url(#${uid}-vig)`} pointerEvents="none" />;
 }
 
+/* ------------------------------------------------------------ conservatory */
+
+function conservatory(r: Rng, id: string): JSX.Element {
+  const arches: JSX.Element[] = [];
+  const count = 3;
+  const span = 400;
+  const gap = (W - count * span) / (count + 1);
+  for (let i = 0; i < count; i++) {
+    const x0 = gap + i * (span + gap);
+    const x1 = x0 + span;
+    const cx = (x0 + x1) / 2;
+    const spring = 300;
+    const base = 800;
+    const arch = `M${x0} ${base}V${spring}A${span / 2} ${span / 2} 0 0 1 ${x1} ${spring}V${base}Z`;
+    // garden beyond the glass: soft mounds of foliage, a few upright trunks, all washed out
+    const garden: JSX.Element[] = [];
+    for (let k = 0; k < 9; k++) {
+      const gx = x0 + r.next() * span;
+      const gy = 430 + r.next() * 380;
+      const gr = 70 + r.next() * 130;
+      garden.push(<ellipse key={`g${k}`} cx={f1(gx)} cy={f1(gy)} rx={f1(gr)} ry={f1(gr * (0.55 + r.next() * 0.4))} fill={`url(#${id}-leaf${k % 3})`} />);
+    }
+    for (let k = 0; k < 2; k++) {
+      const tx = x0 + 40 + r.next() * (span - 80);
+      const lean = r.spread() * 40;
+      garden.push(<path key={`t${k}`} d={`M${f1(tx)} ${base}Q${f1(tx + lean)} 520 ${f1(tx + lean * 1.6)} ${f1(250 + r.next() * 120)}`} fill="none" stroke="#9aa88c" strokeOpacity={0.28} strokeWidth={f1(7 + r.next() * 7)} strokeLinecap="round" />);
+    }
+    let bars = '';
+    for (let k = 1; k < 4; k++) bars += `M${f1(x0 + (span * k) / 4)} ${base}V${k === 2 ? spring - span / 2 : spring - span * 0.43}`;
+    for (let y = spring; y < base; y += 125) bars += `M${x0} ${y}H${x1}`;
+    for (const a of [0.52, 1.05, 2.09, 2.62]) bars += `M${cx} ${spring}L${f1(cx - Math.cos(a) * span * 0.5)} ${f1(spring - Math.sin(a) * span * 0.5)}`;
+    bars += `M${f1(cx - span * 0.2)} ${spring}A${f1(span * 0.2)} ${f1(span * 0.2)} 0 0 1 ${f1(cx + span * 0.2)} ${spring}`;
+    arches.push(
+      <g key={i}>
+        <clipPath id={`${id}-a${i}`}>
+          <path d={arch} />
+        </clipPath>
+        <path d={arch} fill={`url(#${id}-sky)`} />
+        <g clipPath={`url(#${id}-a${i})`}>{garden}</g>
+        <path d={arch} fill={`url(#${id}-glass)`} />
+        <path d={bars} fill="none" stroke="#b9ad90" strokeOpacity={0.5} strokeWidth={7} transform="translate(2 3)" />
+        <path d={bars} fill="none" stroke="#f1eadb" strokeWidth={6} />
+        <path d={arch} fill="none" stroke="#b9ad90" strokeOpacity={0.55} strokeWidth={16} transform="translate(2 3)" />
+        <path d={arch} fill="none" stroke="#efe7d6" strokeWidth={14} />
+        <rect x={x0 - 22} y={base - 4} width={span + 44} height={16} rx={3} fill="#eee6d4" stroke="#b9ad90" strokeOpacity={0.5} />
+        {/* light the window throws on the floor */}
+        <path d={`M${x0} ${base + 40}L${x1} ${base + 40}L${x1 + 170} ${H}L${x0 + 110} ${H}Z`} fill="#fff9e2" opacity={0.2} />
+      </g>,
+    );
+  }
+  return (
+    <>
+      <defs>
+        <linearGradient id={`${id}-sky`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#e3eef0" />
+          <stop offset="0.55" stopColor="#eef3e6" />
+          <stop offset="1" stopColor="#e2ead2" />
+        </linearGradient>
+        <linearGradient id={`${id}-glass`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#ffffff" stopOpacity="0.5" />
+          <stop offset="0.5" stopColor="#ffffff" stopOpacity="0.16" />
+          <stop offset="1" stopColor="#f4efe0" stopOpacity="0.42" />
+        </linearGradient>
+        {['#8fae7c', '#a9bf8a', '#7d9f7a'].map((c, i) => (
+          <radialGradient key={i} id={`${id}-leaf${i}`}>
+            <stop offset="0" stopColor={c} stopOpacity="0.42" />
+            <stop offset="0.7" stopColor={c} stopOpacity="0.16" />
+            <stop offset="1" stopColor={c} stopOpacity="0" />
+          </radialGradient>
+        ))}
+        <linearGradient id={`${id}-wall`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#f3eee1" />
+          <stop offset="1" stopColor="#e4dac3" />
+        </linearGradient>
+      </defs>
+      <rect width={W} height={H} fill={`url(#${id}-wall)`} />
+      {arches}
+      {/* a dado line and skirting keep the wall from floating */}
+      <path d={`M0 842H${W}`} stroke="#cfc4a8" strokeOpacity={0.7} strokeWidth={2} />
+      <rect y={842} width={W} height={H - 842} fill="#ddd2b9" opacity={0.55} />
+    </>
+  );
+}
+
+/* -------------------------------------------------------------------- mist */
+
+function ridge(r: Rng, y: number, rough: number): string {
+  const pts: Vec[] = [];
+  let h = y;
+  for (let x = -40; x <= W + 40; x += 80) {
+    h += r.spread() * rough;
+    h = y + (h - y) * 0.8;
+    pts.push({ x, y: h });
+  }
+  return smoothPath(pts, false, f1) + `L${W + 40} ${H}L-40 ${H}Z`;
+}
+
+function frond(r: Rng, x: number, y: number, len: number, angle: number): string {
+  // one broad, arching leaf blade seen out of focus
+  const dir = Math.cos(angle) >= 0 ? 1 : -1;
+  const up: Vec[] = [];
+  const down: Vec[] = [];
+  const wide = len * (0.13 + r.next() * 0.07);
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10;
+    const mx = x + Math.cos(angle) * len * t;
+    const my = y + Math.sin(angle) * len * t + t * t * len * 0.42;
+    const w = wide * Math.pow(Math.sin(Math.PI * Math.pow(t, 0.7)), 0.8);
+    const slope = Math.sin(angle) + 2 * t * 0.42;
+    const nx = (-slope * dir) / Math.hypot(1, slope);
+    const ny = dir / Math.hypot(1, slope);
+    up.push({ x: mx + nx * w, y: my - Math.abs(ny) * w });
+    down.push({ x: mx - nx * w, y: my + Math.abs(ny) * w });
+  }
+  return smoothPath(up.concat(down.reverse()), true, f1);
+}
+
+function mist(r: Rng, id: string): JSX.Element {
+  const trunks: JSX.Element[] = [];
+  for (let i = 0; i < 7; i++) {
+    const x = (W * (i + 0.5 + r.spread() * 0.35)) / 7;
+    const w = 14 + r.next() * 34;
+    const lean = r.spread() * 60;
+    const far = r.next();
+    trunks.push(
+      <g key={i} opacity={f1(0.28 + far * 0.3)}>
+        <path d={`M${f1(x - w)} ${H}Q${f1(x - w * 0.5 + lean * 0.5)} 500 ${f1(x - w * 0.3 + lean)} -20L${f1(x + w * 0.3 + lean)} -20Q${f1(x + w * 0.5 + lean * 0.5)} 500 ${f1(x + w)} ${H}Z`} fill={far > 0.5 ? '#a9b9a2' : '#bccab4'} />
+        {/* lianas looping down from the canopy */}
+        <path
+          d={`M${f1(x + lean)} 0C${f1(x + lean + 60 + r.next() * 90)} ${f1(260 + r.next() * 200)} ${f1(x + 150 + r.spread() * 80)} ${f1(120 + r.next() * 260)} ${f1(x + 200 + r.spread() * 100)} -10`}
+          fill="none"
+          stroke="#9db097"
+          strokeWidth={f1(2 + r.next() * 3)}
+        />
+      </g>,
+    );
+  }
+  let fronds = '';
+  for (let i = 0; i < 7; i++) {
+    const left = i % 2 === 0;
+    fronds += frond(r, left ? -30 + r.next() * 90 : W + 30 - r.next() * 90, 60 + r.next() * 520, 260 + r.next() * 200, left ? -0.1 + r.spread() * 0.4 : Math.PI + 0.1 + r.spread() * 0.4);
+  }
+  const shafts: JSX.Element[] = [];
+  for (let i = 0; i < 4; i++) {
+    const x = 120 + r.next() * 760;
+    const w = 50 + r.next() * 110;
+    shafts.push(<path key={i} d={`M${f1(x)} -10L${f1(x + w)} -10L${f1(x + w + 520)} ${H}L${f1(x + 380)} ${H}Z`} fill={`url(#${id}-shaft)`} />);
+  }
+  return (
+    <>
+      <defs>
+        <linearGradient id={`${id}-sky`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#e9f0e3" />
+          <stop offset="0.6" stopColor="#eef0e2" />
+          <stop offset="1" stopColor="#e4dfc8" />
+        </linearGradient>
+        <linearGradient id={`${id}-shaft`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#fffbe6" stopOpacity="0.5" />
+          <stop offset="1" stopColor="#fffbe6" stopOpacity="0" />
+        </linearGradient>
+        <linearGradient id={`${id}-fog`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#f2f1e4" stopOpacity="0" />
+          <stop offset="0.5" stopColor="#f2f1e4" stopOpacity="0.75" />
+          <stop offset="1" stopColor="#efe9d6" stopOpacity="0.95" />
+        </linearGradient>
+      </defs>
+      <rect width={W} height={H} fill={`url(#${id}-sky)`} />
+      <path d={ridge(r, 330, 70)} fill="#dbe5d6" />
+      <path d={ridge(r, 450, 60)} fill="#ccdac8" />
+      {trunks}
+      <path d={ridge(r, 600, 50)} fill="#bdceb8" opacity={0.8} />
+      <path d={fronds} fill="#9db59a" fillOpacity={0.38} />
+      {shafts}
+      <rect y={380} width={W} height={H - 380} fill={`url(#${id}-fog)`} />
+    </>
+  );
+}
+
+/* --------------------------------------------------------------- wallpaper */
+
+function wallpaper(r: Rng, id: string): JSX.Element {
+  const hue = ['#b7b08a', '#a9b494', '#bfa98e'][Math.floor(r.next() * 3)];
+  // one sprig: a curved stem, three leaves and a small pitcher on a tendril
+  const sprig =
+    'M20 150C30 110 40 80 70 50' +
+    'M38 104C20 96 10 82 8 66C24 70 36 84 38 104Z' +
+    'M50 78C62 84 78 82 90 72C76 64 60 66 50 78Z' +
+    'M70 50C66 34 72 20 84 10C90 26 84 42 70 50Z' +
+    'M90 72C104 76 110 90 106 104' +
+    'M100 104C98 118 102 132 110 136C118 132 120 118 116 104ZM99 104C104 100 112 100 117 104';
+  return (
+    <>
+      <defs>
+        <pattern id={`${id}-tile`} width={150} height={190} patternUnits="userSpaceOnUse" patternTransform="rotate(-4)">
+          <path d={sprig} fill="none" stroke={hue} strokeOpacity={0.55} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />
+          <path d={sprig} fill="none" stroke={hue} strokeOpacity={0.4} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" transform="translate(150 95) scale(-1 1)" />
+          <path d={sprig} fill="none" stroke={hue} strokeOpacity={0.4} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" transform="translate(150 -95) scale(-1 1)" />
+          <circle cx={128} cy={30} r={2} fill={hue} opacity={0.4} />
+          <circle cx={12} cy={178} r={2} fill={hue} opacity={0.4} />
+        </pattern>
+        <linearGradient id={`${id}-wall`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#f3eee1" />
+          <stop offset="1" stopColor="#e7ddc7" />
+        </linearGradient>
+      </defs>
+      <rect width={W} height={H} fill={`url(#${id}-wall)`} />
+      <rect width={W} height={H} fill={`url(#${id}-tile)`} />
+      <path d={`M0 842H${W}`} stroke="#cfc4a8" strokeOpacity={0.8} strokeWidth={3} />
+      <rect y={845} width={W} height={H - 845} fill="#e2d8c0" />
+    </>
+  );
+}
+
+interface FarProps {
+  style: BackdropStyle;
+  seed: number;
+  uid: string;
+  /** Light from the left (the artwork is mirrored otherwise). */
+  fromLeft: boolean;
+}
+
+/** The far backdrop: static artwork on a layer of its own. The scene moves it through the forwarded ref. */
+export const FarBackdrop = memo(
+  forwardRef<SVGSVGElement, FarProps>(function FarBackdrop({ style, seed, uid, fromLeft }, ref) {
+    const r = rngFor(seed, 'backdrop', style);
+    const id = `${uid}-bd`;
+    const art = style === 'conservatory' ? conservatory(r, id) : style === 'mist' ? mist(r, id) : style === 'wallpaper' ? wallpaper(r, id) : null;
+    if (!art) return null;
+    return (
+      <svg
+        ref={ref}
+        viewBox={`0 0 ${W} ${H}`}
+        preserveAspectRatio="xMidYMid slice"
+        style={{ position: 'absolute', left: '-6%', top: '-6%', width: '112%', height: '112%', pointerEvents: 'none', willChange: 'transform' }}
+      >
+        <g transform={fromLeft ? undefined : `translate(${W} 0) scale(-1 1)`}>{art}</g>
+      </svg>
+    );
+  }),
+);
+
+/* ----------------------------------------------------------------- tabletop */
+
 interface WorldProps {
-  plant: Plant;
   uid: string;
   look: Look;
   groundY: number;
 }
 
-/** Out-of-focus foliage and the tabletop, in world space so they pan and zoom with the plant. */
-export const WorldBackdrop = memo(function WorldBackdrop({ plant, uid, look, groundY }: WorldProps) {
-  const r = rngFor(plant.seed, 'backdrop');
+/** The surface the pot stands on, in world space so it pans and zooms with the plant. */
+export const WorldBackdrop = memo(function WorldBackdrop({ uid, look, groundY }: WorldProps) {
   const ld = lightDir(look);
-  const blobs: JSX.Element[] = [];
-  const tones = ['#7f9a63', '#9aae72', '#6d8a5e', '#b7b77c', '#88a37a'];
-  for (let i = 0; i < 9; i++) {
-    const x = r.spread() * 1500 + (i % 2 ? 260 : -260);
-    const y = groundY - 150 - r.next() * 1500;
-    const rad = 170 + r.next() * 330;
-    blobs.push(<ellipse key={i} cx={f1(x)} cy={f1(y)} rx={f1(rad)} ry={f1(rad * (0.6 + r.next() * 0.5))} fill={`url(#${uid}-bk${i % tones.length})`} transform={`rotate(${f1(r.spread() * 50)} ${f1(x)} ${f1(y)})`} />);
-  }
   // light pooling on the table, and the long soft shadow the plant throws across it
   const reach = Math.max(-1, Math.min(1, ld.x / Math.max(0.35, ld.y)));
   return (
     <g data-kind="backdrop" pointerEvents="none">
       <defs>
-        {tones.map((c, i) => (
-          <radialGradient key={i} id={`${uid}-bk${i}`}>
-            <stop offset="0" stopColor={c} stopOpacity="0.2" />
-            <stop offset="0.6" stopColor={c} stopOpacity="0.09" />
-            <stop offset="1" stopColor={c} stopOpacity="0" />
-          </radialGradient>
-        ))}
         <linearGradient id={`${uid}-table`} gradientUnits="userSpaceOnUse" x1="0" y1={groundY} x2="0" y2={groundY + 520}>
           <stop offset="0" stopColor="#cdbf9f" />
           <stop offset="0.05" stopColor="#d9ccae" />
@@ -77,7 +318,6 @@ export const WorldBackdrop = memo(function WorldBackdrop({ plant, uid, look, gro
           <stop offset="1" stopColor="#2f2a1c" stopOpacity="0" />
         </radialGradient>
       </defs>
-      {blobs}
       {/* the wall darkens a little where it meets the table */}
       <rect x={-30000} y={groundY - 60} width={60000} height={60} fill={`url(#${uid}-edge)`} />
       <rect x={-30000} y={groundY} width={60000} height={30000} fill={`url(#${uid}-table)`} />
