@@ -8,7 +8,7 @@
  */
 
 export const DATA_FORMAT_VERSION = 1;
-export const GROWTH_ALGORITHM_VERSION = '0.2.0';
+export const GROWTH_ALGORITHM_VERSION = '0.3.0';
 
 export interface Vec {
   x: number;
@@ -349,7 +349,7 @@ export interface SolverConfig {
 export const DEFAULT_SOLVER: SolverConfig = {
   candidateCount: 48,
   leafOverlapTolerance: 0.25,
-  pitcherOverlapTolerance: 0.12,
+  pitcherOverlapTolerance: 0.035,
   visibilityPriority: 1,
   curvaturePenalty: 1,
   directionPreference: 1,

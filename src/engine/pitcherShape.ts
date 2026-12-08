@@ -188,6 +188,8 @@ export function buildPitcherGeom(p: PitcherShapeParams): PitcherGeom {
     const i = Math.round(t * N);
     return { x: center[i].x, y: center[i].y, r: half[i] + (t > 0.9 ? p.rimWidth * 0.6 : 0) };
   });
+  // the open lid stands above the mouth and needs room too
+  collision.push({ x: mouth.c.x, y: mouth.c.y - mouth.a * 0.95, r: mouth.a * 0.72 });
 
   const geom: PitcherGeom = {
     s,

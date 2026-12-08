@@ -412,6 +412,57 @@ function buildBareTendril(ctx: Ctx, leaf: Leaf): Tendril {
   };
 }
 
+/* ------------------------------------------------------ depth resolution */
+
+/**
+ * Depth is a free choice at the moment an organ is placed. A new pitcher is
+ * lifted just in front of any existing leaf or stem it overlaps, so it is not
+ * born hidden. Returns how far it was lifted.
+ */
+function liftPitcher(ctx: Ctx, tendril: Tendril, pitcher: Pitcher, pCs: Circle[], tCs: Circle[]): number {
+  let top = -Infinity;
+  for (const c of pCs) {
+    ctx.index.query(c.x, c.y, c.r, (o) => {
+      if (o.depth <= top) return;
+      if (o.kind === 'stem' || (o.kind === 'leaf' && o.u >= 0.2)) {
+        if (overlapFrac(c, o) > 0.12) top = o.depth;
+      }
+    });
+  }
+  if (top < pitcher.depth) return 0;
+  const depth = Math.min(1, top + 0.04);
+  const lift = depth - pitcher.depth;
+  pitcher.depth = depth;
+  tendril.depth = depth - 0.01;
+  for (const c of pCs) c.depth = depth;
+  for (const c of tCs) c.depth = depth - 0.01;
+  return lift;
+}
+
+/**
+ * A new leaf that would cross in front of an existing pitcher is tucked just
+ * behind it instead (within limits), so growth does not bury collectibles.
+ */
+function sinkLeaf(ctx: Ctx, built: Built, leafCs: Circle[]): Circle[] {
+  const leaf = built.leaf;
+  let floor = Infinity;
+  for (const c of leafCs) {
+    if (c.u < 0.25) continue;
+    ctx.index.query(c.x, c.y, c.r, (o) => {
+      if (o.kind === 'pitcher' && o.depth < leaf.depth && o.depth < floor && overlapFrac(c, o) > 0.15) floor = o.depth;
+    });
+  }
+  if (floor === Infinity) return leafCs;
+  const depth = floor - 0.04;
+  const shift = leaf.depth - depth;
+  if (shift > 0.75 || depth < -1) return leafCs;
+  const wasUnder = leaf.depth < -0.15;
+  const isUnder = depth < -0.15;
+  built.leaf = { ...leaf, depth, flip: wasUnder === isUnder ? leaf.flip : -leaf.flip };
+  built.deviation += shift * 0.4;
+  return leafCircles(built.leaf);
+}
+
 /* ---------------------------------------------------------------- scoring */
 
 const zeroTerms = (): ScoreTerms => ({
@@ -626,7 +677,7 @@ export function solveExtension(plant: Plant, vine: Vine, solver: SolverConfig): 
     const r = rngFor(plant.seed, 'candidate', ctx.eventIndex, i);
     const built = buildNodeAndLeaf(ctx, r, i === 0);
     const stem = stemCircles(built.seg, radius, vine.id, vine.depth);
-    const leafCs = leafCircles(built.leaf);
+    const leafCs = sinkLeaf(ctx, built, leafCircles(built.leaf));
     const baseTerms = zeroTerms();
     scoreBase(ctx, built, stem, leafCs, baseTerms);
     const item: Scored = { index: i, built, stem, leafCs, baseTerms, tendril: null, pitcher: null, tCs: [], pCs: [], terms: baseTerms, score: 0, valid: true };
@@ -637,6 +688,7 @@ export function solveExtension(plant: Plant, vine: Vine, solver: SolverConfig): 
       item.tCs = tendrilCircles(tp.tendril, built.leaf, tp.pitcher);
       item.pCs = pitcherCircles(tp.pitcher);
       item.terms = { ...baseTerms };
+      item.terms.genome += liftPitcher(ctx, tp.tendril, tp.pitcher, item.pCs, item.tCs) * 0.3;
       scorePitcherPart(ctx, built.leaf, tp.tendril, tp.pitcher, item.tCs, item.pCs, tp.lengthRatio, item.terms);
     }
     item.score = total(item.terms, solver) + r.spread() * 0.12;
@@ -665,6 +717,7 @@ export function solveExtension(plant: Plant, vine: Vine, solver: SolverConfig): 
         const tCs = tendrilCircles(tp.tendril, s.built.leaf, tp.pitcher);
         const pCs = pitcherCircles(tp.pitcher);
         const terms = { ...s.baseTerms };
+        terms.genome += liftPitcher(ctx, tp.tendril, tp.pitcher, pCs, tCs) * 0.3;
         scorePitcherPart(ctx, s.built.leaf, tp.tendril, tp.pitcher, tCs, pCs, tp.lengthRatio, terms);
         if (!isValid(terms, solver)) continue;
         const score = total(terms, solver) - 0.6;
