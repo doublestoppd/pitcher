@@ -1,5 +1,5 @@
 import { adjust } from './color';
-import { add, angleDiff, clamp, fromAngle, lerp, smoothstep, wrapAngle } from './geometry';
+import { add, angleDiff, clamp, fromAngle, lerp, lerpAngle, smoothstep, wrapAngle } from './geometry';
 import { matureLeaf } from './leafShape';
 import { PITCHER_FAMILIES } from './pitcherShape';
 import { stemRadius, vineTip } from './pose';
@@ -76,6 +76,29 @@ const now = (): number => (typeof performance !== 'undefined' ? performance.now(
 
 const UP = -Math.PI / 2;
 
+/**
+ * What a growth habit means mechanically. `support` is how many nodes of stem
+ * hold themselves up before the vine's own weight starts to bend it over;
+ * `sag` is how far (radians) it eventually leans from its preferred heading.
+ */
+export interface HabitTraits {
+  internode: number;
+  support: number;
+  sag: number;
+  basal: number;
+  branch: number;
+  /** Earliest main-vine length (beyond the rosette) at which basal shoots may start. */
+  basalFrom: number;
+}
+
+export const HABIT_TRAITS: Record<Plant['genome']['habit'], HabitTraits> = {
+  upright: { internode: 0.78, support: 15, sag: 1.2, basal: 0.8, branch: 1, basalFrom: 5 },
+  arching: { internode: 1.0, support: 99, sag: 0, basal: 1, branch: 1.2, basalFrom: 5 },
+  climbing: { internode: 1.22, support: 8, sag: 1.75, basal: 0.7, branch: 0.9, basalFrom: 6 },
+  spreading: { internode: 0.92, support: 6, sag: 0.85, basal: 2.8, branch: 1.3, basalFrom: 1 },
+  trailing: { internode: 1.05, support: 99, sag: 0, basal: 1.2, branch: 1.1, basalFrom: 4 },
+};
+
 /** Heading the vine would like to take at this point, given the plant's growth habit. */
 export function targetHeading(plant: Plant, vine: Vine, pos: Vec, ontogeny: number): number {
   const g = plant.genome;
@@ -101,6 +124,12 @@ export function targetHeading(plant: Plant, vine: Vine, pos: Vec, ontogeny: numb
   if (vine.kind !== 'main' && g.habit !== 'trailing' && g.habit !== 'arching') target += side * 0.28;
   if (plant.scene.trellisX !== null && e > 0) {
     target = UP + clamp((plant.scene.trellisX - pos.x) * 0.014, -0.8, 0.8);
+  } else {
+    // an unsupported vine bends over under its own weight once it outgrows its stiffness
+    const traits = HABIT_TRAITS[g.habit];
+    const free = vine.kind === 'main' ? e : vine.nodeIds.length;
+    const stiff = traits.support * Math.sqrt(vine.thicknessScale);
+    target += side * smoothstep(stiff, stiff + 16, free) * traits.sag;
   }
   // keep clear of the ground: level out instead of diving into it
   const clearance = plant.scene.groundY - pos.y;
@@ -153,7 +182,7 @@ function pitcherIdentity(plant: Plant, pitcherId: string, ontogeny: number): Pit
     patternDensity: clamp(base.patternDensity + r.spread() * 0.15, 0.05, 1),
   };
   const size =
-    g.pitcherSize * fam.stature * lerp(0.5, 1, smoothstep(1, g.juvenileNodes + 4, ontogeny)) * (1 + 0.1 * r.spread());
+    g.pitcherSize * fam.stature * lerp(0.42, 1, smoothstep(1, g.juvenileNodes + 4, ontogeny)) * (1 + 0.1 * r.spread());
   return { morph, assetId: `pitcher:${family}:${morph}`, shape, appearance, size, coil: morph === 'upper' && r.chance(g.tendrilCoil) };
 }
 
@@ -192,16 +221,25 @@ function buildNodeAndLeaf(ctx: Ctx, r: Rng, nominal: boolean): Built {
   const sp = (): number => (nominal ? 0 : r.spread());
   const maturity = smoothstep(g.juvenileNodes - 1.5, g.juvenileNodes + 4, o);
 
+  // --- leaf position around the stem (needed first: the stem kinks away from its leaf)
+  const dPsi = sp();
+  const psi = vine.phase + o * g.phyllotaxis + dPsi * g.angularVariation;
+  const lateral = Math.abs(Math.cos(psi));
+  const side = Math.cos(psi) >= 0 ? 1 : -1;
+  const toward = Math.sin(psi);
+
   // --- stem segment
   const dTurn = sp();
   const dLen = sp();
   const baseTurn = clamp(angleDiff(ctx.target, ctx.tip.heading) * 0.34, -0.42, 0.42) + ctx.wander;
   const turn = (baseTurn + dTurn * (0.16 + g.stemCurvature * 0.5)) * lerp(0.5, 1, maturity);
-  const heading = wrapAngle(ctx.tip.heading + turn);
-  const nominalLen = lerp(5.5 + g.internodeLength * 0.06, g.internodeLength, maturity) * vine.thicknessScale ** 0.3;
+  const zig = -side * g.stemZigzag * lateral * maturity;
+  const heading = wrapAngle(ctx.tip.heading + turn + zig);
+  const nominalLen =
+    lerp(4.2 + g.internodeLength * 0.04, g.internodeLength * HABIT_TRAITS[g.habit].internode, maturity) * vine.thicknessScale ** 0.3;
   const length = nominalLen * clamp(1 + dLen * (g.internodeVariation + 0.12), 0.55, 1.6);
   // advance along the average of the two tangents so the Bézier stays gentle
-  const midHeading = ctx.tip.heading + turn * 0.5;
+  const midHeading = ctx.tip.heading + (turn + zig) * 0.5;
   const pos = add(ctx.tip.pos, fromAngle(midHeading, length));
   const node: GrowthNode = {
     id: ctx.nodeId,
@@ -226,23 +264,25 @@ function buildNodeAndLeaf(ctx: Ctx, r: Rng, nominal: boolean): Built {
   };
 
   // --- leaf
-  const dPsi = sp();
   const dDiv = sp();
   const dBend = sp();
   const dSize = sp();
   const dDepth = sp();
-  const psi = vine.phase + o * g.phyllotaxis + dPsi * g.angularVariation;
-  const lateral = Math.abs(Math.cos(psi));
-  const side = Math.cos(psi) >= 0 ? 1 : -1;
-  const toward = Math.sin(psi);
-  const divergence = clamp(g.leafAngle * (0.5 + 0.5 * lateral) * (1 + 0.22 * dDiv), 0.5, 1.75);
-  const angle = wrapAngle(heading + side * divergence);
+  // rosette leaves spread wider than those on a climbing stem
+  const divergence = clamp(g.leafAngle * (0.5 + 0.5 * lateral) * (1 + 0.22 * dDiv) * lerp(1.2, 1, maturity), 0.5, 1.8);
+  let angle = wrapAngle(heading + side * divergence);
+  // Leaves pointing at the viewer are seen end-on: short, broad and hanging.
+  // Leaves pointing away are seen from behind, lying closer to the stem.
+  const endOn = 1 - lateral;
+  if (toward > 0) angle = lerpAngle(angle, Math.PI / 2, 0.5 * endOn * toward * lerp(0.3, 1, maturity));
+  else angle = lerpAngle(angle, heading, 0.3 * endOn);
+  angle = wrapAngle(angle);
   const hangs = Math.sin(angle) > 0.25;
   const bendSign = Math.cos(angle) >= 0 ? 1 : -1;
   const bendMag =
     g.leafCurvature * (0.75 + 0.35 * dBend) * (1 + 0.35 * (1 - lateral)) * (hangs ? 0.45 : 1) * lerp(0.75, 1, maturity);
   const depth = clamp(vine.depth + toward * g.depthVariation * 0.55 + dDepth * 0.12, -1, 1);
-  const onto = lerp(0.46, 1, smoothstep(0, g.juvenileNodes + 2, o));
+  const onto = lerp(0.56, 1, smoothstep(0, g.juvenileNodes + 2, o));
   const length0 = g.leafLength * onto * (1 + 0.11 * dSize) * (1 + 0.05 * depth);
   const idr = rngFor(plant.seed, node.leafId!, 'look');
   const open = clamp((1 - lateral) * 0.75 + idr.next() * 0.4, 0, 1);
@@ -258,7 +298,7 @@ function buildNodeAndLeaf(ctx: Ctx, r: Rng, nominal: boolean): Built {
     emergeAngle: heading,
     length: length0,
     width: length0 * g.leafWidth * (1 + 0.1 * idr.spread()),
-    lengthFactor: lerp(1, 0.64, Math.pow(1 - lateral, 1.5)),
+    lengthFactor: lerp(1, 0.46, Math.pow(1 - lateral, 1.4)),
     bend: bendSign * bendMag,
     wave: idr.spread() * 0.07,
     faceNear,
@@ -290,17 +330,23 @@ function buildTendrilAndPitcher(ctx: Ctx, leaf: Leaf, r: Rng, tweak: PitcherTwea
   const scene = plant.scene;
   const m = matureLeaf(leaf);
   const nominal = g.tendrilLength * leaf.length * (id.morph === 'upper' ? 1.15 : 0.9);
-  const ratio = r.range(0.7, 1.35) * tweak.lengthMul;
+  const ratio = r.range(0.55, 1.6) * tweak.lengthMul;
   const tl = nominal * ratio;
   const hWorld = r.chance(0.5) ? 1 : -1;
   const u = r.range(0.04, 0.5);
-  const vv = r.range(0.5, 1.05);
+  const vv = r.range(0.3, 1.15);
   const size = id.size * tweak.sizeMul * (1 + 0.05 * leaf.depth);
-  const attach = { x: m.tip.x - hWorld * u * tl, y: m.tip.y + vv * tl };
+  // a pitcher hangs from its tendril: its mouth stays at or below the leaf tip
+  const attach = { x: m.tip.x - hWorld * u * tl, y: m.tip.y + Math.max(vv * tl, size * r.range(0.72, 0.95)) };
   // rest on the soil / standing surface rather than sinking into it
   const overPot = Math.abs(attach.x) < scene.potWidth / 2 + size * 0.15;
   const floor = overPot ? -size * 0.03 : scene.groundY - size * 0.05;
+  // rosette pitchers usually sit on the soil or the surface beside the pot
+  const rests = id.morph === 'lower' && ctx.ontogeny < g.juvenileNodes + 2 && r.chance(0.6);
+  if (rests && floor > m.tip.y + size * 0.1 && floor - m.tip.y < nominal * 1.35) attach.y = floor;
   if (attach.y > floor) attach.y = Math.max(m.tip.y + size * 0.08, floor);
+  // long chords get proportionally shorter handles, so the curve stays a tendril and not a lasso
+  const slack = clamp(nominal / Math.hypot(attach.x - m.tip.x, attach.y - m.tip.y), 0.45, 1);
   const pitcherDepth = clamp(leaf.depth + 0.06 + (tweak.front ? 0.35 : r.range(0, 0.22)), -1, 1);
   const tendrilId = `${leaf.nodeId}.tendril`;
   const pitcherId = `${leaf.nodeId}.pitcher`;
@@ -310,8 +356,8 @@ function buildTendrilAndPitcher(ctx: Ctx, leaf: Leaf, r: Rng, tweak: PitcherTwea
     pitcherId,
     depth: pitcherDepth - 0.01,
     restOffset: { x: attach.x - m.tip.x, y: attach.y - m.tip.y },
-    h0: r.range(0.3, 0.6),
-    h1: r.range(0.3, 0.55),
+    h0: r.range(0.3, 0.6) * slack,
+    h1: r.range(0.3, 0.55) * slack,
     sag: r.range(0.08, 0.42) * (0.4 + g.tendrilCurvature),
     coil: id.coil ? { t: r.range(0.36, 0.6), radius: r.range(4, 8), turns: 1 } : null,
     freeEndAngle: Math.PI / 2,
@@ -495,7 +541,7 @@ function scorePitcherPart(ctx: Ctx, leaf: Leaf, tendril: Tendril, pitcher: Pitch
       else if (o.kind === 'tendril') terms.tangle += f * 0.15;
     });
   }
-  terms.tendril = Math.abs(ratio - 1) * 0.8 + Math.max(0, ratio - 1.25) * 2;
+  terms.tendril = Math.abs(ratio - 1) * 0.3 + Math.max(0, ratio - 1.5) * 2;
   terms.space = clamp(Math.max(0, minClear) / reach);
 }
 

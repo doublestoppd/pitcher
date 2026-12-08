@@ -4,7 +4,7 @@ import { leafStageOf } from './leafShape';
 import { pitcherStageOf } from './pitcherShape';
 import { leafGrowthAt, pitcherDevAt, tendrilExtAt, vineSegments } from './pose';
 import { rngFor } from './rng';
-import { solveExtension } from './solver';
+import { HABIT_TRAITS, solveExtension } from './solver';
 import type { SolveDebug } from './solver';
 import { getIndex, stemCircles } from './spatial';
 import { DATA_FORMAT_VERSION, GROWTH_ALGORITHM_VERSION, PITCHER_LIFESPAN } from './types';
@@ -228,10 +228,11 @@ export function growStep(plant: Plant, solver: SolverConfig): SolveDebug {
   const basals = countKind(plant, 'basal');
   let vine: Vine | null = null;
 
-  if (mainLen >= g.juvenileNodes + 4 && r.chance(g.branchingProbability / (1 + laterals * 0.35))) {
+  const traits = HABIT_TRAITS[g.habit];
+  if (mainLen >= g.juvenileNodes + 4 && r.chance((g.branchingProbability * traits.branch) / (1 + laterals * 0.35))) {
     vine = startLateral(plant);
   }
-  if (!vine && mainLen >= g.juvenileNodes + 5 && basals < 4 && r.chance(g.basalProbability / (1 + basals * 0.6))) {
+  if (!vine && mainLen >= g.juvenileNodes + traits.basalFrom && basals < 4 && r.chance((g.basalProbability * traits.basal) / (1 + basals * 0.6))) {
     vine = startBasal(plant);
   }
   if (!vine) {

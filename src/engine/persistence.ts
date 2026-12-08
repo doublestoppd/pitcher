@@ -39,6 +39,7 @@ export function deserializePlant(json: string): { plant: Plant; solver: SolverCo
   for (const key of ['vines', 'nodes', 'leaves', 'tendrils', 'pitchers'] as const) {
     if (typeof p[key] !== 'object' || p[key] === null) throw new Error(`Plant file is missing "${key}".`);
   }
+  if (typeof p.genome.stemZigzag !== 'number') p.genome.stemZigzag = 0; // added in algorithm 0.2.0
   return { plant: p, solver: { ...DEFAULT_SOLVER, ...file.solver } };
 }
 

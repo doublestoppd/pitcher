@@ -20,7 +20,7 @@ npm run build:standalone   # rebuilds nepenthes-lab.html, a single self-containe
 - **Seeded and reproducible.** Every organ draws from its own id-keyed random stream; the same seed and event sequence gives identical geometry. `Math.random` is only used by the "randomise seed" buttons.
 - **Candidate-based spatial solver.** Each new node proposes N arrangements (default 48), scores them against the existing plant through a spatial hash of collision circles, and keeps the best valid one. If a pitcher cannot be placed cleanly it is retried smaller / nearer / on a different tendril, then deferred.
 - **Anchor-based artwork.** Asset definitions hold anchors in normalised asset space; one transform per organ maps them to the world. Leaf tip → tendril → pitcher attachment are derived top-down every frame, so they cannot separate during growth or sway.
-- **Botany.** Compact juvenile rosette that elongates into a climbing stem; spiral or alternate phyllotaxis; lower pitchers (winged, facing their tendril) and upper pitchers (attached at the back, often on a coiled tendril); five pitcher families; lateral branches from leaf axils and basal shoots; five growth habits and an optional trellis.
+- **Botany.** Full juvenile rosette (lower pitchers often resting on the soil) that elongates into a climbing stem which zig-zags at its nodes and bends over under its own weight once it outgrows its support; spiral or alternate phyllotaxis; lower pitchers (winged, facing their tendril) and upper pitchers (attached at the back, often on a coiled tendril); five pitcher families; lateral branches from leaf axils and basal shoots; five growth habits and an optional trellis.
 - **Development.** Leaves emerge, unfurl and expand; pitchers go tendril → bud → inflation → closed → lid opening → mature (→ optional senescence). All of it is a pure function of the plant's clock.
 - **2.5D.** Every organ has a depth that drives draw order, scale, tint, foreshortening and cast shadows.
 - **Lab UI.** Seed and growth controls, genome sliders, solver weights, ten debug overlays, inspector, per-pitcher customisation with themes, gallery mode, statistics, save/load, JSON/SVG/PNG export.
@@ -65,7 +65,7 @@ Register an `AssetDefinition` with the same id (for example `pitcher:bulbous:low
 ## Known limitations
 
 - **Image assets are untested with real artwork**, and only pitchers have the image path. Leaves bend, so a raster or hand-drawn leaf needs a mesh warp (or a set of pre-bent variants); that is not built. Per-pitcher recolouring of image assets (customisation masks) is declared in the asset type but not implemented.
-- **Collision geometry is circles**, not exact silhouettes. It is good for composition scoring but approximate: in a 150-event stress plant (118 pitchers) 7 pitcher pairs still overlap noticeably and 11 pitchers sit partly behind nearer leaves; 21 pitchers were deferred.
+- **Collision geometry is circles**, not exact silhouettes. It is good for composition scoring but approximate: in a 150-event stress plant (128 pitchers) no pitcher pairs overlap noticeably, but 11 pitchers sit partly behind nearer leaves and 13 pitchers were deferred.
 - **No camera parallax.** Depth affects order, scale, tint and shadows only.
 - **Stems do not sway.** Ambient motion covers leaves, tendrils and pitchers; "slow vine movement" is not implemented.
 - **Tendrils do not coil around supports.** Upper-pitcher tendrils can carry a free loop; nothing wraps the trellis, which acts only as a growth attractor.

@@ -8,7 +8,7 @@
  */
 
 export const DATA_FORMAT_VERSION = 1;
-export const GROWTH_ALGORITHM_VERSION = '0.1.0';
+export const GROWTH_ALGORITHM_VERSION = '0.2.0';
 
 export interface Vec {
   x: number;
@@ -53,6 +53,8 @@ export interface Genome {
   stemThickness: number;
   /** Amplitude of correlated heading wander (radians per node). */
   stemCurvature: number;
+  /** How strongly the stem kinks away from each leaf at its node (radians). */
+  stemZigzag: number;
   /** Constant lean of the growth direction (radians, + = to the right). */
   growthLean: number;
   /** Probability per growth event of starting a lateral branch. */
