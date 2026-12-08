@@ -410,9 +410,12 @@ interface VineProps {
   fine?: boolean;
   /** Id of a clip path that ends at the soil line: a stem rooted in the pot must not show over the rim. */
   soilClip?: string;
+  /** Draw only the internodes from..to (to exclusive). A vine is painted in several runs when other organs go between its internodes in the draw order. */
+  from?: number;
+  to?: number;
 }
 
-export const VineView = memo(function VineView({ plant, vine, clock, selected, look = DEFAULT_LOOK, fine = true, soilClip }: VineProps) {
+export const VineView = memo(function VineView({ plant, vine, clock, selected, look = DEFAULT_LOOK, fine = true, soilClip, from = 0, to = Infinity }: VineProps) {
   const segs = vineSegmentsAt(plant, vine, clock);
   if (!segs.length) return null;
   const g = plant.genome;
@@ -422,12 +425,15 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected, l
   const edge = selected ? ACCENT : darken(green, 0.4);
   const litFirst = lightDir(look).x >= 0;
   const firstBorn = segs[0].node.bornAt;
-  let rPrev = stemRadius(plant, vine, firstBorn, clock) * (vine.kind === 'lateral' ? 0.9 : 1.12);
+  const radii = segs.map((seg, si) => stemRadius(plant, vine, seg.node.bornAt, clock) * (si === segs.length - 1 ? 0.8 : 1));
+  const r0 = stemRadius(plant, vine, firstBorn, clock) * (vine.kind === 'lateral' ? 0.9 : 1.12);
   const STEPS = 7;
   // One group per internode, so each can turn about its own joint when the stem bends (see render/bend).
   const parts = segs.map((seg, si) => {
+    if (si < from || si >= to) return null;
     const isLast = si === segs.length - 1;
-    const r = stemRadius(plant, vine, seg.node.bornAt, clock) * (isLast ? 0.8 : 1);
+    const r = radii[si];
+    const rPrev = si === 0 ? r0 : radii[si - 1];
     const pts: Vec[] = [];
     const w: number[] = [];
     for (let i = 0; i <= STEPS; i++) {
@@ -536,7 +542,6 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected, l
         )}
       </g>
     );
-    rPrev = r;
     return part;
   });
   return (

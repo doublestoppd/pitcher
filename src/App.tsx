@@ -86,6 +86,19 @@ export function App() {
     setSeedText(String(p.seed));
   }, []);
 
+  // a handle for scripted checks in the browser (dev builds only)
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    (window as unknown as { __lab: unknown }).__lab = {
+      plant: () => plantRef.current,
+      touch,
+      replace: replacePlant,
+      scene: () => sceneRef.current,
+      engine: { createPlant, growNodes, advanceTime, addSupport, updateSupport, pruneVine },
+      solver: () => solverRef.current,
+    };
+  }, [touch, replacePlant]);
+
   const flash = (text: string): void => {
     setMessage(text);
     window.setTimeout(() => setMessage((m) => (m === text ? '' : m)), 3500);

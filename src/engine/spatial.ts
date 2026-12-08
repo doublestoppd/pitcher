@@ -15,6 +15,8 @@ import type { Leaf, Pitcher, Plant, Tendril } from './types';
  * the space they will eventually occupy.
  */
 
+const LEAF_US = [0.14, 0.28, 0.42, 0.56, 0.7, 0.84, 0.95];
+
 export type ShapeKind = 'leaf' | 'pitcher' | 'stem' | 'tendril';
 
 export interface Circle {
@@ -36,16 +38,19 @@ export class SpatialIndex {
   private stamp = 0;
   all: Circle[] = [];
 
+  /** `cell` is the grid pitch; a finer grid suits many small circles. */
+  constructor(private cell = CELL) {}
+
   private key(cx: number, cy: number): number {
     return (cx + 4096) * 8192 + (cy + 4096);
   }
 
   insert(c: Circle): void {
     this.all.push(c);
-    const x0 = Math.floor((c.x - c.r) / CELL);
-    const x1 = Math.floor((c.x + c.r) / CELL);
-    const y0 = Math.floor((c.y - c.r) / CELL);
-    const y1 = Math.floor((c.y + c.r) / CELL);
+    const x0 = Math.floor((c.x - c.r) / this.cell);
+    const x1 = Math.floor((c.x + c.r) / this.cell);
+    const y0 = Math.floor((c.y - c.r) / this.cell);
+    const y1 = Math.floor((c.y + c.r) / this.cell);
     for (let cx = x0; cx <= x1; cx++) {
       for (let cy = y0; cy <= y1; cy++) {
         const k = this.key(cx, cy);
@@ -63,10 +68,10 @@ export class SpatialIndex {
   /** Visit every circle whose bounding square intersects the query square. Each is visited once. */
   query(x: number, y: number, r: number, visit: (c: Circle) => void): void {
     const stamp = ++this.stamp;
-    const x0 = Math.floor((x - r) / CELL);
-    const x1 = Math.floor((x + r) / CELL);
-    const y0 = Math.floor((y - r) / CELL);
-    const y1 = Math.floor((y + r) / CELL);
+    const x0 = Math.floor((x - r) / this.cell);
+    const x1 = Math.floor((x + r) / this.cell);
+    const y0 = Math.floor((y - r) / this.cell);
+    const y1 = Math.floor((y + r) / this.cell);
     for (let cx = x0; cx <= x1; cx++) {
       for (let cy = y0; cy <= y1; cy++) {
         const list = this.cells.get(this.key(cx, cy));
@@ -83,13 +88,14 @@ export class SpatialIndex {
 
 /* ------------------------------------------------- organ collision shapes */
 
-export function leafCircles(leaf: Leaf): Circle[] {
+/** Circles along the blade. `us` chooses where (the default set is the solver's and starts clear of the stem). */
+export function leafCircles(leaf: Leaf, us: number[] = LEAF_US): Circle[] {
   const { geom } = matureLeaf(leaf);
   const out: Circle[] = [];
   const c = Math.cos(leaf.angle);
   const s = Math.sin(leaf.angle);
   const n = geom.mid.length - 1;
-  for (const u of [0.14, 0.28, 0.42, 0.56, 0.7, 0.84, 0.95]) {
+  for (const u of us) {
     const i = Math.round(u * n);
     const m = geom.mid[i];
     const off = (leaf.faceNear - leaf.faceFar) * 0.5 * geom.halfW[i];
@@ -118,19 +124,19 @@ export function pitcherCircles(p: Pitcher): Circle[] {
   }));
 }
 
-export function tendrilCircles(t: Tendril, leaf: Leaf, pitcher: Pitcher | null): Circle[] {
+export function tendrilCircles(t: Tendril, leaf: Leaf, pitcher: Pitcher | null, steps = 8, r = 1.8): Circle[] {
   const m = matureLeaf(leaf);
   let pts;
   if (pitcher) {
-    pts = tendrilPoints(t, m.tip, m.tipAngle, pitcher.attach, pitcherAttachDir(pitcher, buildPitcherGeom(pitcher.shape), pitcher.tilt), 8);
+    pts = tendrilPoints(t, m.tip, m.tipAngle, pitcher.attach, pitcherAttachDir(pitcher, buildPitcherGeom(pitcher.shape), pitcher.tilt), steps);
   } else {
     const end = { x: m.tip.x + t.restOffset.x, y: m.tip.y + t.restOffset.y };
-    pts = tendrilPoints(t, m.tip, m.tipAngle, end, fromAngle(t.freeEndAngle), 8);
+    pts = tendrilPoints(t, m.tip, m.tipAngle, end, fromAngle(t.freeEndAngle), steps);
   }
   return pts.slice(1, -1).map((p, i, arr) => ({
     x: p.x,
     y: p.y,
-    r: 1.8,
+    r,
     kind: 'tendril' as const,
     owner: t.id,
     depth: t.depth,

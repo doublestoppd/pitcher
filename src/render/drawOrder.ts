@@ -1,141 +1,446 @@
-import { getIndex } from '../engine/spatial';
+import { cubic, smoothstep } from '../engine/geometry';
+import { vineSegments } from '../engine/pose';
+import { SpatialIndex, leafCircles, pitcherCircles, tendrilCircles } from '../engine/spatial';
 import type { Circle } from '../engine/spatial';
 import type { Plant } from '../engine/types';
+import { flowerSpine } from './FlowerView';
 
 /**
- * Draw order. Every organ is drawn whole at one depth, and the stored depths
- * are the starting point. Two things cannot be right however the depths fell,
- * so they are put right here, at draw time, without touching the plant:
+ * Draw order.
  *
- * 1. Nothing can be between a leaf and the stem it grows from, or between a
- *    side shoot and its parent stem, at the place where they join. An organ
- *    whose depth falls between the two there is moved clear of the pair: a
- *    pitcher always to the front (it is what the player looks at), a leaf to
- *    whichever side is nearer at first, and forward if that lands it in another joint.
- *    Pitchers always end up clear. A few leaves cannot (see below) and are left.
- * 2. A tendril is drawn in front of anything it crosses, so it is never shown
- *    cut in two.
+ * The picture is painted back to front, one whole piece at a time: an
+ * internode of stem, a leaf, a tendril, a pitcher, a flower spike. Which of
+ * two pieces is in front is decided only for pieces that actually overlap on
+ * screen, and it is decided where they overlap. Those pairwise decisions form
+ * a graph, and the painting order is a walk through that graph that honours
+ * every decision it can.
  *
- * An organ's own chain stays in order: leaf, then its tendril, then its pitcher.
+ * This replaces sorting on one depth number per organ. One number per organ
+ * cannot say "this leaf is in front of that stem here, and that stem is in
+ * front of this other leaf there" without also ordering every unrelated pair
+ * in the plant, which is how a stem ended up drawn across everything behind
+ * its vine.
+ *
+ * Five classes of decision, strongest first:
+ *
+ * 1. Attachment. A leaf on the near side of its stem is in front of the
+ *    internodes it grows from; a side shoot is ordered against its parent
+ *    stem at the junction; a leaf is behind its own tendril and its own
+ *    pitcher.
+ * 2. Reading. Stems are the armature, not the subject: a pitcher is in front
+ *    of every stem and every leaf base it overlaps, a leaf blade is in front
+ *    of every stem that is not its own joint, and a tendril is in front of
+ *    whatever it crosses except its own pitcher, so it is never shown cut in
+ *    two.
+ * 3. Tidiness. A leaf blade is in front of another leaf's base, so no leaf
+ *    appears to sprout from a blade; a pitcher is in front of its own
+ *    tendril.
+ * 4. Side. A leaf on the far side of its stem is behind the internodes it
+ *    grows from. This is weaker than the three above on purpose: where the
+ *    stem must go behind the foliage, a far-side leaf goes in front of its
+ *    stem rather than the stem being painted across other leaves.
+ * 5. Depth. Everything else goes by stored depth at the place of overlap. A
+ *    leaf's depth runs from its stem's (at the base) to its own (from mid
+ *    blade on), so what crosses a leaf near its base is ordered against the
+ *    leaf much as it is against the stem.
+ *
+ * For one pair of pieces, the strongest class with anything to say decides.
+ * Decisions can contradict each other in a ring (A over B over C over A).
+ * Then the weakest link in the ring is the one given up; a class is never
+ * given up to keep a weaker one.
+ *
+ * Nothing here changes the plant. Stored depths are read, never written.
  */
 
-export interface DrawDepths {
-  leaf: Map<string, number>;
-  tendril: Map<string, number>;
-  pitcher: Map<string, number>;
-  /** How many organs were moved out of a joint (for the debug read-out and tests). */
-  moved: number;
+export type PieceKind = 'stem' | 'leaf' | 'tendril' | 'pitcher' | 'flower';
+
+export interface Piece {
+  key: string;
+  kind: PieceKind;
+  /** Organ id. A stem piece is one internode, named by the node it ends at. */
+  id: string;
+  vine: string;
+  /** Index along the vine of the node this piece belongs to (-1 if none). */
+  node: number;
+  /** Stored depth, used only to choose among orders that satisfy every decision equally. */
+  z: number;
 }
 
-const VINE_BIAS = -0.002;
-const EPS = 0.003;
+export type DecisionClass = 'depth' | 'tidiness' | 'side' | 'reading' | 'attachment';
 
-export function drawDepths(plant: Plant): DrawDepths {
-  const index = getIndex(plant);
-  const leaf = new Map<string, number>();
-  const pitcher = new Map<string, number>();
-  const tendril = new Map<string, number>();
-  for (const l of Object.values(plant.leaves)) leaf.set(l.id, l.depth);
-  for (const p of Object.values(plant.pitchers)) pitcher.set(p.id, p.depth);
-  const vineZ = (id: string): number => (plant.vines[id]?.depth ?? 0) + VINE_BIAS;
-  const zOf = (c: Circle): number => (c.kind === 'leaf' ? (leaf.get(c.owner) ?? c.depth) : c.kind === 'pitcher' ? (pitcher.get(c.owner) ?? c.depth) : c.kind === 'stem' ? vineZ(c.owner) : c.depth);
+export interface Decision {
+  behind: number;
+  front: number;
+  cls: DecisionClass;
+  weight: number;
+}
 
-  // --- joints: the base of every leaf against its stem, the foot of every side shoot against its parent
-  interface Joint {
-    x: number;
-    y: number;
-    r: number;
-    /** Depths of the two organs that meet here. */
-    a: () => number;
-    b: () => number;
-    skipLeaf: string | null;
-  }
-  const joints: Joint[] = [];
-  // The collision circles of a leaf start a little way along the blade, so the sheath that clasps the
-  // stem is covered separately: one circle on the node and one halfway to the first blade circle.
-  const first = new Map<string, Circle>();
-  for (const c of index.all) {
-    if (c.kind !== 'leaf' || c.u > 0.24) continue;
-    const l = plant.leaves[c.owner];
-    if (!l) continue;
-    joints.push({ x: c.x, y: c.y, r: c.r, a: () => vineZ(l.vineId), b: () => leaf.get(l.id) ?? l.depth, skipLeaf: l.id });
-    const f = first.get(l.id);
-    if (!f || c.u < f.u) first.set(l.id, c);
-  }
-  for (const l of Object.values(plant.leaves)) {
-    const clasp = 5 + plant.genome.stemThickness * (plant.vines[l.vineId]?.thicknessScale ?? 1) * 1.6;
-    const a = (): number => vineZ(l.vineId);
-    const b = (): number => leaf.get(l.id) ?? l.depth;
-    joints.push({ x: l.base.x, y: l.base.y, r: clasp, a, b, skipLeaf: l.id });
-    const f = first.get(l.id);
-    if (f) joints.push({ x: (l.base.x + f.x) / 2, y: (l.base.y + f.y) / 2, r: Math.max(clasp, f.r), a, b, skipLeaf: l.id });
-  }
-  for (const v of Object.values(plant.vines)) {
-    if (!v.parentNodeId || !plant.vines[v.parentVineId ?? '']) continue;
-    const parent = v.parentVineId!;
-    joints.push({ x: v.origin.x, y: v.origin.y, r: 7 + plant.genome.stemThickness * 2, a: () => vineZ(parent), b: () => vineZ(v.id), skipLeaf: null });
-  }
-  let moved = 0;
-  const seen = new Set<string>();
-  const leafMoves = new Map<string, number>();
-  // Moving one organ can land it in another joint, so the joints are gone over until nothing moves.
-  for (let pass = 0; pass < 40; pass++) {
-    let changed = false;
-    for (const j of joints) {
-      const lo = Math.min(j.a(), j.b());
-      const hi = Math.max(j.a(), j.b());
-      if (hi - lo < 1e-6) continue;
-      index.query(j.x, j.y, j.r * 1.2, (o) => {
-        if (o.kind !== 'pitcher' && o.kind !== 'leaf') return;
-        if (o.owner === j.skipLeaf) return;
-        // a pitcher's circles stop short of its rim, lid and spur, so it counts from a little further off
-        if (Math.hypot(o.x - j.x, o.y - j.y) > (o.r + j.r) * (o.kind === 'pitcher' ? 1.1 : 0.8)) return;
-        // another leaf's own base at the same node is a joint of its own, not something caught in this one
-        if (o.kind === 'leaf' && o.u < 0.24) return;
-        const z = zOf(o);
-        if (z <= lo || z >= hi) return;
-        if (o.kind === 'pitcher') pitcher.set(o.owner, hi + EPS);
-        else {
-          // Two leaves at neighbouring nodes can each lie across the other's base; no single depth
-          // satisfies both, so a leaf is only moved twice and then left where it is.
-          const n = leafMoves.get(o.owner) ?? 0;
-          if (n >= 2) return;
-          leafMoves.set(o.owner, n + 1);
-          leaf.set(o.owner, n === 0 && z - lo < hi - z ? lo - EPS : hi + EPS);
-        }
-        if (!seen.has(o.owner)) {
-          seen.add(o.owner);
-          moved++;
-        }
-        changed = true;
-      });
-    }
-    // an organ's own chain keeps its order: leaf behind its tendril behind its pitcher
-    for (const p of Object.values(plant.pitchers)) {
-      const lz = leaf.get(p.leafId);
-      if (lz !== undefined && (pitcher.get(p.id) ?? p.depth) < lz + 0.02) {
-        pitcher.set(p.id, lz + 0.02);
-        changed = true;
+export interface DrawOrder {
+  /** Position of each piece in the painting order, by key (`stem:<nodeId>`, `leaf:<id>`, `tendril:<id>`, `pitcher:<id>`, `flower:<id>`). */
+  rank: Map<string, number>;
+  pieces: Piece[];
+  decisions: Decision[];
+  /** Decisions the final order goes against, by class (rings that had to be broken). */
+  given: Record<DecisionClass, number>;
+}
+
+export const pieceKey = (kind: PieceKind, id: string): string => `${kind}:${id}`;
+
+interface Sample extends Circle {
+  piece: number;
+  /** Depth of the organ at this point. */
+  z: number;
+  /** Part of the armature: stem, or the base of a leaf where it clasps the stem. */
+  base: boolean;
+}
+
+/** How far along a leaf its base (the part that reads as belonging to the stem) extends. */
+const LEAF_BASE = 0.2;
+const LEAF_US = [0.05, 0.12, 0.2, 0.28, 0.36, 0.44, 0.52, 0.6, 0.68, 0.76, 0.84, 0.92, 0.98];
+const SIDE = 0.004;
+/** Leaves this many nodes apart on one stem are layered by depth alone, as a rosette or a tight spiral is. */
+const NEAR_NODES = 2;
+const CLS: DecisionClass[] = ['depth', 'side', 'tidiness', 'reading', 'attachment'];
+const BASE_WEIGHT = [0, 1e4, 1e8, 1e12, 1e16];
+const DEPTH = 0;
+const SIDE_OF_STEM = 1;
+const TIDY = 2;
+const READ = 3;
+const ATTACH = 4;
+const KIND_ORDER: Record<PieceKind, number> = { stem: 0, flower: 1, leaf: 2, tendril: 3, pitcher: 4 };
+
+export function drawOrder(plant: Plant): DrawOrder {
+  const pieces: Piece[] = [];
+  const samples: Sample[] = [];
+  const add = (kind: PieceKind, id: string, vine: string, node: number, z: number): number => {
+    pieces.push({ key: pieceKey(kind, id), kind, id, vine, node, z });
+    return pieces.length - 1;
+  };
+  const put = (piece: number, c: { x: number; y: number; r: number; u: number }, z: number, base: boolean): void => {
+    const p = pieces[piece];
+    samples.push({ x: c.x, y: c.y, r: c.r, u: c.u, kind: p.kind === 'flower' ? 'stem' : p.kind, owner: p.id, depth: z, piece, z, base });
+  };
+
+  // --- pieces and where they are
+  const vineIndex = new Map<string, number>();
+  /** For a side shoot: the vine and node index it springs from. */
+  const foot = new Map<string, { vine: string; node: number }>();
+  plant.vineOrder.forEach((vid, vi) => {
+    vineIndex.set(vid, vi);
+    const vine = plant.vines[vid];
+    const parentNode = vine.parentNodeId ? plant.nodes[vine.parentNodeId] : null;
+    if (parentNode) foot.set(vid, { vine: parentNode.vineId, node: parentNode.index });
+    const radius = plant.genome.stemThickness * vine.thicknessScale * 1.3 + 1.5;
+    for (const seg of vineSegments(plant, vine)) {
+      const z = seg.node.depth - 0.002;
+      const i = add('stem', seg.node.id, vid, seg.node.index, z);
+      for (const t of [0.04, 0.2, 0.36, 0.52, 0.68, 0.84, 1]) {
+        const q = cubic(seg.p0, seg.c1, seg.c2, seg.p3, t);
+        put(i, { x: q.x, y: q.y, r: radius, u: t }, z, true);
       }
     }
-    if (!changed) break;
+  });
+  const leafPiece = new Map<string, number>();
+  const pitcherOf = new Map<number, { leaf: number; tendril: number }>();
+  const tendrilOf = new Map<number, number>();
+  /** +1 if the leaf stands in front of its stem, -1 if behind. */
+  const side = new Map<number, number>();
+  for (const leaf of Object.values(plant.leaves)) {
+    const node = plant.nodes[leaf.nodeId];
+    const vine = plant.vines[leaf.vineId];
+    const vz = (node?.depth ?? vine?.depth ?? 0) - 0.002;
+    const sd = leaf.depth >= vz ? 1 : -1;
+    const li = add('leaf', leaf.id, leaf.vineId, node?.index ?? -1, leaf.depth);
+    leafPiece.set(leaf.id, li);
+    side.set(li, sd);
+    const zAt = (u: number): number => vz + sd * SIDE + (leaf.depth - vz) * smoothstep(0.08, 0.55, u);
+    // the sheath that clasps the stem, which the blade circles do not reach
+    const clasp = 5 + plant.genome.stemThickness * (vine?.thicknessScale ?? 1) * 1.6;
+    put(li, { x: leaf.base.x, y: leaf.base.y, r: clasp, u: 0 }, zAt(0), true);
+    for (const c of leafCircles(leaf, LEAF_US)) put(li, c, zAt(c.u), c.u < LEAF_BASE);
+    const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
+    if (!t) continue;
+    const p = t.pitcherId ? plant.pitchers[t.pitcherId] : null;
+    const tz = p ? p.depth - 0.01 : t.depth;
+    const ti = add('tendril', t.id, leaf.vineId, -1, tz);
+    tendrilOf.set(ti, li);
+    const tipZ = zAt(1);
+    for (const c of tendrilCircles(t, leaf, p ?? null, 18, 2.6)) put(ti, c, tipZ + (tz - tipZ) * c.u, false);
+    if (!p) continue;
+    const pi = add('pitcher', p.id, leaf.vineId, -1, p.depth);
+    pitcherOf.set(pi, { leaf: li, tendril: ti });
+    for (const c of pitcherCircles(p)) put(pi, { ...c, r: c.r * 1.12 }, p.depth, false);
+  }
+  for (const f of Object.values(plant.flowers)) {
+    const spine = flowerSpine(plant, f, f.bornAt + 9);
+    if (!spine) continue;
+    const fi = add('flower', f.id, f.vineId, plant.nodes[f.nodeId]?.index ?? -1, f.depth);
+    for (let k = 0; k < spine.length; k += 3) put(fi, { x: spine[k].x, y: spine[k].y, r: k < spine.length * 0.4 ? 3 : 7, u: k / (spine.length - 1) }, f.depth, false);
   }
 
-  // --- tendrils: just behind their own pitcher, but in front of everything they cross
-  for (const t of Object.values(plant.tendrils)) {
-    const own = t.pitcherId ? pitcher.get(t.pitcherId) : undefined;
-    const lz = leaf.get(t.leafId) ?? -Infinity;
-    tendril.set(t.id, Math.max(own !== undefined ? own - 0.01 : t.depth, lz + 0.005));
-  }
-  for (const c of index.all) {
-    if (c.kind !== 'tendril') continue;
-    const self = plant.tendrils[c.owner];
-    if (!self) continue;
-    index.query(c.x, c.y, c.r, (o) => {
-      if (o.kind === 'tendril' || o.owner === self.pitcherId || o.owner === self.leafId || Math.hypot(c.x - o.x, c.y - o.y) > c.r + o.r) return;
-      const z = zOf(o) + 0.004;
-      if (z > (tendril.get(c.owner) ?? -Infinity)) tendril.set(c.owner, z);
+  // --- which of two overlapping pieces is in front, judged sample by sample
+  const index = new SpatialIndex(22);
+  for (const s of samples) index.insert(s);
+  /** The class of the rule that puts X in front of Y at these samples, or -1 if none does. */
+  const rule = (X: number, Y: number, sx: Sample, sy: Sample): number => {
+    const x = pieces[X];
+    const y = pieces[Y];
+    if (x.kind === 'pitcher') {
+      const own = pitcherOf.get(X)!;
+      if (Y === own.leaf) return ATTACH;
+      if (Y === own.tendril) return TIDY;
+      if (y.kind === 'stem') return READ;
+      if (y.kind === 'leaf' && sy.base) return READ;
+      return -1;
+    }
+    if (x.kind === 'tendril') {
+      if (Y === tendrilOf.get(X)) return ATTACH;
+      if (y.kind === 'pitcher') return pitcherOf.get(Y)!.tendril === X ? -1 : READ;
+      return y.kind === 'tendril' ? -1 : READ;
+    }
+    if (x.kind === 'leaf') {
+      if (y.kind === 'stem') {
+        const ownJoint = y.vine === x.vine && (y.node === x.node || y.node === x.node + 1);
+        if (ownJoint) return side.get(X)! > 0 ? ATTACH : -1;
+        // Along the same stretch of its own stem the inner half of a leaf is layered by depth (its side of the stem)
+        const close = y.vine === x.vine && Math.abs(y.node - x.node) <= NEAR_NODES && sx.u < 0.5;
+        return sx.base || close ? -1 : READ;
+      }
+      if (y.kind === 'leaf' && sy.base && !sx.base) {
+        const close = y.vine === x.vine && Math.abs(y.node - x.node) <= NEAR_NODES && sx.u < 0.5;
+        return close ? -1 : TIDY;
+      }
+      return -1;
+    }
+    if (x.kind === 'stem' && y.kind === 'leaf') {
+      // the stem is in front of a leaf that stands behind it, at that leaf's own joint
+      const ownJoint = y.vine === x.vine && (x.node === y.node || x.node === y.node + 1);
+      return ownJoint && side.get(Y)! < 0 ? SIDE_OF_STEM : -1;
+    }
+    if (x.kind === 'stem' && y.kind === 'stem' && x.vine !== y.vine && x.z !== y.z) {
+      // a side shoot against the stem it springs from
+      const fx = foot.get(x.vine);
+      const fy = foot.get(y.vine);
+      const joined = (fx && fx.vine === y.vine && x.node <= 1 && Math.abs(fx.node - y.node) <= 1) || (fy && fy.vine === x.vine && y.node <= 1 && Math.abs(fy.node - x.node) <= 1);
+      return joined && x.z > y.z ? ATTACH : -1;
+    }
+    return -1;
+  };
+  const N = pieces.length;
+  const votes = new Map<number, Float64Array>();
+  for (const a of samples) {
+    index.query(a.x, a.y, a.r, (o) => {
+      const b = o as Sample;
+      if (b.piece <= a.piece) return;
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      const w = Math.min(a.r, b.r, a.r + b.r - d);
+      if (w <= 0) return;
+      let cls = rule(a.piece, b.piece, a, b);
+      let dir = 1;
+      if (cls < 0) {
+        cls = rule(b.piece, a.piece, b, a);
+        dir = -1;
+      }
+      let amount = w;
+      if (cls < 0) {
+        const dz = a.z - b.z;
+        if (dz === 0) return;
+        cls = DEPTH;
+        dir = dz > 0 ? 1 : -1;
+        amount = w * Math.max(0.25, Math.min(1, Math.abs(dz) * 4));
+      }
+      const k = a.piece * N + b.piece;
+      let v = votes.get(k);
+      if (!v) votes.set(k, (v = new Float64Array(5)));
+      v[cls] += dir * amount;
     });
   }
-  return { leaf, tendril, pitcher, moved };
+
+  // an organ's own chain is ordered whether or not its samples happen to touch: leaf, then tendril, then pitcher
+  const chain = (behind: number, front: number): void => {
+    const lo = Math.min(behind, front);
+    const hi = Math.max(behind, front);
+    let v = votes.get(lo * N + hi);
+    if (!v) votes.set(lo * N + hi, (v = new Float64Array(5)));
+    v[ATTACH] = (front === lo ? 1 : -1) * 1000;
+  };
+  for (const [ti, li] of tendrilOf) chain(li, ti);
+  for (const [pi, own] of pitcherOf) chain(own.leaf, pi);
+  // A pitcher is in front of its own tendril, but this is the first thing given up in a ring: a tendril's last
+  // stretch showing over its own pitcher is a smaller fault than the tendril being cut in two by another organ.
+  for (const [pi, own] of pitcherOf) {
+    const lo = Math.min(own.tendril, pi);
+    const hi = Math.max(own.tendril, pi);
+    let v = votes.get(lo * N + hi);
+    if (!v) votes.set(lo * N + hi, (v = new Float64Array(5)));
+    v[TIDY] = (pi === lo ? 1 : -1) * 0.5;
+  }
+
+  // --- the graph of decisions
+  const decisions: Decision[] = [];
+  const out: number[][] = Array.from({ length: N }, () => []);
+  const waiting = new Int32Array(N);
+  for (const [k, v] of votes) {
+    const a = Math.floor(k / N);
+    const b = k - a * N;
+    for (let c = 4; c >= 0; c--) {
+      if (Math.abs(v[c]) < 1e-9) continue;
+      const weight = BASE_WEIGHT[c] + Math.min(9000, Math.abs(v[c]));
+      const d: Decision = v[c] > 0 ? { behind: b, front: a, cls: CLS[c], weight } : { behind: a, front: b, cls: CLS[c], weight };
+      out[d.behind].push(decisions.length);
+      waiting[d.front]++;
+      decisions.push(d);
+      break;
+    }
+  }
+
+  // --- paint whatever has nothing left to go behind it, farthest first
+  const tie = (i: number, j: number): number => {
+    const p = pieces[i];
+    const q = pieces[j];
+    return p.z - q.z || KIND_ORDER[p.kind] - KIND_ORDER[q.kind] || (vineIndex.get(p.vine) ?? 0) - (vineIndex.get(q.vine) ?? 0) || p.node - q.node || i - j;
+  };
+  const heap: number[] = [];
+  const push = (i: number): void => {
+    heap.push(i);
+    let k = heap.length - 1;
+    while (k > 0) {
+      const up = (k - 1) >> 1;
+      if (tie(heap[k], heap[up]) >= 0) break;
+      [heap[k], heap[up]] = [heap[up], heap[k]];
+      k = up;
+    }
+  };
+  const pop = (): number => {
+    const top = heap[0];
+    const last = heap.pop()!;
+    if (heap.length) {
+      heap[0] = last;
+      let k = 0;
+      for (;;) {
+        const l = k * 2 + 1;
+        const r = l + 1;
+        let m = k;
+        if (l < heap.length && tie(heap[l], heap[m]) < 0) m = l;
+        if (r < heap.length && tie(heap[r], heap[m]) < 0) m = r;
+        if (m === k) break;
+        [heap[k], heap[m]] = [heap[m], heap[k]];
+        k = m;
+      }
+    }
+    return top;
+  };
+  const done = new Uint8Array(N);
+  const queued = new Uint8Array(N);
+  for (let i = 0; i < N; i++)
+    if (!waiting[i]) {
+      queued[i] = 1;
+      push(i);
+    }
+  const rank = new Map<string, number>();
+  const pos = new Int32Array(N);
+  let painted = 0;
+  const dropped = new Uint8Array(decisions.length);
+  const into: number[][] = Array.from({ length: N }, () => []);
+  decisions.forEach((d, e) => into[d.front].push(e));
+  /**
+   * Nothing can be painted: every piece left is waiting on another. Find the
+   * rings (strongly connected groups) that wait on nothing outside themselves
+   * and, in each, release the piece whose claims from inside the ring are the
+   * weakest. Only decisions inside a ring are ever given up.
+   */
+  const breakRings = (): void => {
+    const left = (i: number): boolean => !done[i] && !queued[i];
+    const idx = new Int32Array(N).fill(-1);
+    const low = new Int32Array(N);
+    const comp = new Int32Array(N).fill(-1);
+    const onStack = new Uint8Array(N);
+    const stack: number[] = [];
+    const groups: number[][] = [];
+    let counter = 0;
+    for (let root = 0; root < N; root++) {
+      if (!left(root) || idx[root] >= 0) continue;
+      // Tarjan, without recursion
+      const work: Array<[number, number]> = [[root, 0]];
+      idx[root] = low[root] = counter++;
+      stack.push(root);
+      onStack[root] = 1;
+      while (work.length) {
+        const top = work[work.length - 1];
+        const v = top[0];
+        const edges = out[v];
+        if (top[1] < edges.length) {
+          const e = edges[top[1]++];
+          const w = decisions[e].front;
+          if (dropped[e] || !left(w)) continue;
+          if (idx[w] < 0) {
+            idx[w] = low[w] = counter++;
+            stack.push(w);
+            onStack[w] = 1;
+            work.push([w, 0]);
+          } else if (onStack[w]) low[v] = Math.min(low[v], idx[w]);
+          continue;
+        }
+        work.pop();
+        if (work.length) {
+          const parent = work[work.length - 1][0];
+          low[parent] = Math.min(low[parent], low[v]);
+        }
+        if (low[v] === idx[v]) {
+          const g: number[] = [];
+          for (;;) {
+            const w = stack.pop()!;
+            onStack[w] = 0;
+            comp[w] = groups.length;
+            g.push(w);
+            if (w === v) break;
+          }
+          groups.push(g);
+        }
+      }
+    }
+    for (let gi = 0; gi < groups.length; gi++) {
+      const g = groups[gi];
+      if (g.length < 2) continue;
+      // a ring that still waits on something outside itself is left for a later round
+      let source = true;
+      for (const v of g) {
+        for (const e of into[v]) if (!dropped[e] && left(decisions[e].behind) && comp[decisions[e].behind] !== gi) source = false;
+        if (!source) break;
+      }
+      if (!source) continue;
+      let best = -1;
+      let bestOwed = Infinity;
+      for (const v of g) {
+        let w = 0;
+        for (const e of into[v]) if (!dropped[e] && left(decisions[e].behind)) w += decisions[e].weight;
+        if (w < bestOwed - 1e-9 || (Math.abs(w - bestOwed) <= 1e-9 && tie(v, best) < 0)) {
+          best = v;
+          bestOwed = w;
+        }
+      }
+      for (const e of into[best]) if (!dropped[e] && left(decisions[e].behind)) dropped[e] = 1;
+      waiting[best] = 0;
+      queued[best] = 1;
+      push(best);
+    }
+  };
+  while (painted < N) {
+    if (!heap.length) breakRings();
+    const i = pop();
+    done[i] = 1;
+    pos[i] = painted;
+    rank.set(pieces[i].key, painted++);
+    for (const e of out[i]) {
+      const d = decisions[e];
+      if (dropped[e] || done[d.front] || queued[d.front]) continue;
+      if (--waiting[d.front] === 0) {
+        queued[d.front] = 1;
+        push(d.front);
+      }
+    }
+  }
+  const given: Record<DecisionClass, number> = { depth: 0, tidiness: 0, side: 0, reading: 0, attachment: 0 };
+  for (const d of decisions) if (pos[d.behind] > pos[d.front]) given[d.cls]++;
+  return { rank, pieces, decisions, given };
 }
