@@ -10,7 +10,8 @@ const env = (globalThis as { process?: { env: Record<string, string | undefined>
 describe.skipIf(!env.STRESS)('stress', () => {
   it('scales', () => {
     for (const seed of [4, 17]) {
-      const plant = createPlant(seed, undefined, DEFAULT_SOLVER);
+      // size limits lifted far beyond any real plant, to measure how the engine scales
+      const plant = createPlant(seed, { vineLength: 400, maxVines: 40 }, DEFAULT_SOLVER);
       let done = 0;
       for (const target of [100, 250, 500, 1000, 2000]) {
         const t0 = performance.now();

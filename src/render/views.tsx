@@ -4,6 +4,7 @@ import { darken, depthTint, lighten, mix } from '../engine/color';
 import { add, cubic, f1, f2, fromAngle, matToSvg, polyPath, ribbonOutline, ribbonPath, rotate, smoothstep } from '../engine/geometry';
 
 import { chainPose, stemRadius, vineSegmentsAt } from '../engine/pose';
+import { supportRails } from '../engine/supports';
 import type { ChainPose } from '../engine/pose';
 import type { Leaf, Pitcher, PitcherAppearance, Plant, Vec, Vine } from '../engine/types';
 import { buildLeafArt, leafColors } from './leafArt';
@@ -321,6 +322,7 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected, l
   const last = { pos: segs[segs.length - 1].p3, heading: segs[segs.length - 1].heading };
   const rTip = widths[widths.length - 1];
   // the growing tip: a furled spear of the next leaf
+  const cut = fromAngle(last.heading + Math.PI / 2, rTip * 0.95);
   const tipLen = 9 + rTip * 3.2;
   const tipPts = [0, 0.35, 0.7, 1].map((t) => add(last.pos, fromAngle(last.heading + 0.12 * t, tipLen * t)));
   const tipPath = ribbonPath(tipPts, [rTip, rTip * 0.95, rTip * 0.6, 0.15], f1);
@@ -334,6 +336,9 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected, l
       {overlays}
       <path d={highlight} fill="none" stroke={lighten(green, 0.5)} strokeOpacity={0.28} strokeWidth={0.7} strokeLinecap="round" />
       <path d={marks} fill="none" stroke={darken(green, 0.5)} strokeOpacity={0.35} strokeWidth={0.7} strokeLinecap="round" />
+      {vine.pruned && segs.length === vine.nodeIds.length && (
+        <path d={`M${f1(last.pos.x - cut.x)} ${f1(last.pos.y - cut.y)}L${f1(last.pos.x + cut.x)} ${f1(last.pos.y + cut.y)}`} stroke="#e6dcc0" strokeWidth={Math.max(1.4, rTip * 0.7)} strokeLinecap="round" />
+      )}
       {(vine.active || segs.length < vine.nodeIds.length) && <path d={tipPath} fill={young} stroke={darken(young, 0.35)} strokeWidth={0.4} strokeLinejoin="round" />}
     </g>
   );
@@ -341,8 +346,8 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected, l
 
 /* -------------------------------------------------------------------- pot */
 
-export const PotView = memo(function PotView({ plant, uid, top }: { plant: Plant; uid: string; top: number }) {
-  const s = plant.scene;
+export const PotView = memo(function PotView({ plant, uid, scene }: { plant: Plant; uid: string; scene: Plant['scene'] }) {
+  const s = scene ?? plant.scene;
   const w = s.potWidth;
   const h = s.potHeight;
   const half = w / 2;
@@ -363,12 +368,22 @@ export const PotView = memo(function PotView({ plant, uid, top }: { plant: Plant
           <stop offset="1" stopColor="#3a3326" stopOpacity="0" />
         </radialGradient>
       </defs>
-      {s.trellisX !== null && (
-        <g>
-          <line x1={s.trellisX + 5} y1={2} x2={s.trellisX + 5} y2={top - 60} stroke="#b4a078" strokeWidth={4.4} strokeLinecap="round" />
-          <line x1={s.trellisX + 4} y1={2} x2={s.trellisX + 4} y2={top - 60} stroke="#d3c39c" strokeWidth={1.2} strokeLinecap="round" opacity={0.8} />
+      {s.supports.map((sup) => (
+        <g key={sup.id} data-support={sup.id} style={{ cursor: 'ew-resize' }}>
+          {supportRails(sup).map((rail, i) => {
+            // legs reach the surface the pot stands on (the rails themselves start at the soil line)
+            const feet = rail.map((q, j) => ((j === 0 || j === rail.length - 1) && Math.abs(q.y) < 0.5 ? { x: q.x, y: s.groundY } : q));
+            const d = polyPath(feet, false, f1);
+            return (
+              <g key={i}>
+                <path d={d} fill="none" stroke="#000" strokeOpacity={0} strokeWidth={16} />
+                <path d={d} fill="none" stroke="#a8946c" strokeWidth={sup.kind === 'stake' ? 4.6 : 3.6} strokeLinecap="round" strokeLinejoin="round" />
+                <path d={d} fill="none" stroke="#d6c7a0" strokeWidth={1.2} strokeLinecap="round" strokeLinejoin="round" opacity={0.8} transform="translate(-1 0)" />
+              </g>
+            );
+          })}
         </g>
-      )}
+      ))}
       <ellipse cx={0} cy={s.groundY + 2} rx={stand ? w * 0.62 : w * 0.95} ry={stand ? 9 : 13} fill={`url(#${uid}-gs)`} />
       {stand && (
         <g>

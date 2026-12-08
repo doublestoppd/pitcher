@@ -95,3 +95,6 @@ h4 { margin: 8px 0 0; font-size: 12px; }
 .timeline input[type='range'] { width: 220px; }
 .timeline button { background: #f6f2e8; border: 1px solid var(--line); border-radius: 5px; padding: 3px 8px; cursor: pointer; }
 .timeline button.active { background: var(--accent, #56783f); color: #fff; }
+
+.support { border-top: 1px solid var(--line); padding-top: 6px; margin-top: 6px; }
+.prune { margin-bottom: 8px; }

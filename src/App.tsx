@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GENOME_CONTROLS, HABITS } from './engine/genome';
-import { advanceTime, createPlant, growNodes, growPlantTo, plantStats } from './engine/growth';
+import { addSupport, advanceTime, createPlant, growNodes, growPlantTo, isFullGrown, nodeBudget, plantStats, pruneImpact, pruneVine, removeSupport, updateSupport } from './engine/growth';
 import { deserializePlant, loadFromStorage, saveToStorage, serializePlant } from './engine/persistence';
 import { chainPose } from './engine/pose';
 import { randomSeed } from './engine/rng';
@@ -95,6 +95,7 @@ export function App() {
   const grow = (n: number): void => {
     const dbg = growNodes(plantRef.current, n, solverRef.current);
     if (dbg) setLastSolve(dbg);
+    if (isFullGrown(plantRef.current)) flash('Full grown: every vine has reached its length. Prune a vine to make room for a new shoot.');
     touch();
   };
   const develop = (dt: number): void => {
@@ -200,6 +201,48 @@ export function App() {
   const onSelect = useCallback((id: string | null, kind: string | null) => {
     setSelection(id && kind ? { id, kind } : null);
   }, []);
+  const onMoveSupport = useCallback((id: string, x: number) => {
+    updateSupport(plantRef.current, id, { x: Math.round(x) });
+    setVersion((v) => v + 1);
+  }, []);
+
+  /* --------------------------------------------------------- pruning */
+  // The cut is derived from the selection: a leaf (or its tendril / pitcher) cuts its vine just above that leaf;
+  // a selected side shoot or basal shoot is removed whole.
+  const cut = useMemo(() => {
+    if (!selection) return null;
+    const p = plant;
+    let leafId: string | null = null;
+    if (selection.kind === 'leaf') leafId = selection.id;
+    else if (selection.kind === 'tendril') leafId = p.tendrils[selection.id]?.leafId ?? null;
+    else if (selection.kind === 'pitcher') leafId = p.pitchers[selection.id]?.leafId ?? null;
+    if (leafId && p.leaves[leafId]) {
+      const node = p.nodes[p.leaves[leafId].nodeId];
+      const impact = pruneImpact(p, node.vineId, node.index + 1);
+      return impact ? { impact, label: 'Prune this vine above the selected leaf' } : null;
+    }
+    if (selection.kind === 'vine' && p.vines[selection.id] && p.vines[selection.id].kind !== 'main') {
+      const impact = pruneImpact(p, selection.id, 0);
+      return impact ? { impact, label: 'Remove this whole shoot' } : null;
+    }
+    return null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selection, plant, version]);
+  const doPrune = (): void => {
+    if (!cut) return;
+    const i = cut.impact;
+    const side = i.vineIds.length - (i.keep === 0 ? 1 : 0);
+    const ok = window.confirm(
+      `Prune ${i.vineId}?\n\nThis permanently destroys ${i.leaves} ${i.leaves === 1 ? 'leaf' : 'leaves'} and ${i.pitchers} ${i.pitchers === 1 ? 'pitcher' : 'pitchers'}${side > 0 ? `, including ${side} side ${side === 1 ? 'shoot' : 'shoots'}` : ''}. They cannot be recovered.\n\nThe cut vine will not regrow from its end; the plant will start a new shoot instead.`,
+    );
+    if (!ok) return;
+    pruneVine(plantRef.current, i.vineId, i.keep);
+    setSelection(null);
+    setLastSolve(null);
+    touch();
+    flash(`Pruned ${i.vineId}: ${i.leaves} leaves and ${i.pitchers} pitchers removed. A new shoot will start at the next growth event.`);
+  };
+
   const focusPitcher = (p: Pitcher): void => {
     const leaf = plantRef.current.leaves[p.leafId];
     const c = chainPose(plantRef.current, leaf, plantRef.current.clock);
@@ -253,7 +296,7 @@ export function App() {
               vines <b>{stats.vines}</b>
             </span>
             <span>
-              nodes <b>{stats.nodes}</b>
+              nodes <b>{stats.nodes}/{nodeBudget(plant)}</b>
             </span>
             <span>
               leaves <b>{stats.leaves}</b>
@@ -301,6 +344,7 @@ export function App() {
               senescence={senescence}
               autoTrack={track}
               look={look}
+              onMoveSupport={onMoveSupport}
               onFps={setFps}
             />
             <div className="badge">
@@ -403,14 +447,6 @@ export function App() {
                 {GENOME_CONTROLS.map((c) => (
                   <Slider key={c.key} label={c.label} min={c.min} max={c.max} step={c.step} value={g[c.key] as number} onChange={(v) => setGene(c.key, v as never)} />
                 ))}
-                <Toggle
-                  label="Trellis attractor (vertical stake)"
-                  checked={plant.scene.trellisX !== null}
-                  onChange={(on) => {
-                    plantRef.current.scene = { ...plantRef.current.scene, trellisX: on ? 0 : null };
-                    touch();
-                  }}
-                />
                 <Note kind="regen">Regenerating discards this plant and regrows seed {plant.seed} from a seedling with the values above.</Note>
                 <button className="warn" onClick={regenerate}>
                   Regenerate entire plant with these genes
@@ -452,7 +488,56 @@ export function App() {
                 <Note kind="info">Candidate overlays show the most recent growth event. Debug overlays are drawn at rest pose.</Note>
               </Section>
 
+              <Section title="Supports" hint="future growth">
+                <Row>
+                  {(['stake', 'trellis', 'arch'] as const).map((kind) => (
+                    <button
+                      key={kind}
+                      onClick={() => {
+                        const n = plantRef.current.scene.supports.length;
+                        addSupport(plantRef.current, kind, (n % 2 === 0 ? 1 : -1) * (90 + 60 * Math.floor(n / 2)));
+                        touch();
+                      }}
+                    >
+                      Add {kind}
+                    </button>
+                  ))}
+                </Row>
+                {plant.scene.supports.map((s) => (
+                  <div key={s.id} className="support">
+                    <Row>
+                      <b style={{ flex: 1 }}>
+                        {s.kind} {s.id}
+                      </b>
+                      <button
+                        onClick={() => {
+                          removeSupport(plantRef.current, s.id);
+                          touch();
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </Row>
+                    <Slider label="Position" min={-900} max={900} step={5} value={s.x} onChange={(v) => { updateSupport(plantRef.current, s.id, { x: v }); touch(); }} />
+                    <Slider label="Height" min={60} max={2600} step={10} value={s.height} onChange={(v) => { updateSupport(plantRef.current, s.id, { height: v }); touch(); }} />
+                    {s.kind !== 'stake' && <Slider label="Width" min={80} max={1200} step={10} value={s.width} onChange={(v) => { updateSupport(plantRef.current, s.id, { width: v }); touch(); }} />}
+                  </div>
+                ))}
+                <Note kind="future">A growing tip that comes within reach of a support follows it. Stems that already exist never move. Drag a support in the scene to slide it sideways.</Note>
+              </Section>
+
               <Section title="Inspector" open>
+                {cut && (
+                  <div className="prune">
+                    <button className="warn" onClick={doPrune}>
+                      {cut.label}
+                    </button>
+                    <Note kind="regen">
+                      Destroys {cut.impact.leaves} {cut.impact.leaves === 1 ? 'leaf' : 'leaves'} and {cut.impact.pitchers} {cut.impact.pitchers === 1 ? 'pitcher' : 'pitchers'} for good. The plant then starts a new shoot.
+                    </Note>
+                  </div>
+                )}
+                {isFullGrown(plant) && <Note kind="info">This plant is full grown: every vine has reached its length and its {nodeBudget(plant)}-node allowance is used. Select a leaf and prune to let a new shoot grow.</Note>}
                 <Inspector plant={plant} selectedId={selection?.id ?? null} kind={selection?.kind ?? null} onChange={touch} onFocus={focusPitcher} />
               </Section>
 

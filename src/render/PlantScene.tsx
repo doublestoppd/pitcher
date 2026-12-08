@@ -39,6 +39,8 @@ interface Props {
   senescence?: boolean;
   autoTrack?: boolean;
   look?: Look;
+  /** Called while the player drags a support sideways. */
+  onMoveSupport?: (id: string, x: number) => void;
   onFps?: (fps: number) => void;
 }
 
@@ -87,7 +89,7 @@ function chainBox(plant: Plant, leaf: Leaf): Box {
 const lodFor = (screenSize: number, simple: number, minimal: number): number => (screenSize < minimal ? 2 : screenSize < simple ? 1 : 0);
 
 export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(props, ref) {
-  const { plant, version, clock, uid, selectedId = null, onSelect, debug = NO_DEBUG, lastSolve = null, animate = false, showGrid = false, interactive = true, senescence = false, autoTrack = false, look = DEFAULT_LOOK, onFps } = props;
+  const { plant, version, clock, uid, selectedId = null, onSelect, debug = NO_DEBUG, lastSolve = null, animate = false, showGrid = false, interactive = true, senescence = false, autoTrack = false, look = DEFAULT_LOOK, onMoveSupport, onFps } = props;
   const lookRef = useRef(look);
   lookRef.current = look;
   const svgRef = useRef<SVGSVGElement>(null);
@@ -233,6 +235,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     let moved = 0;
     let downTarget: Element | null = null;
     let pinch = 0;
+    let dragSupport: string | null = null;
     const local = (e: { clientX: number; clientY: number }): { x: number; y: number } => {
       const r = svg.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -250,6 +253,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       if (pointers.size === 1) {
         moved = 0;
         downTarget = e.target as Element;
+        dragSupport = onMoveSupport ? (downTarget.closest?.('[data-support]')?.getAttribute('data-support') ?? null) : null;
       }
       if (pointers.size === 2) {
         const [a, b] = Array.from(pointers.values());
@@ -261,7 +265,10 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       if (!prev) return;
       const p = local(e);
       pointers.set(e.pointerId, p);
-      if (pointers.size === 1) {
+      if (pointers.size === 1 && dragSupport && onMoveSupport) {
+        moved += Math.abs(p.x - prev.x);
+        onMoveSupport(dragSupport, (p.x - cam.current.x) / cam.current.k);
+      } else if (pointers.size === 1) {
         cam.current.x += p.x - prev.x;
         cam.current.y += p.y - prev.y;
         moved += Math.abs(p.x - prev.x) + Math.abs(p.y - prev.y);
@@ -276,7 +283,9 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     };
     const up = (e: PointerEvent): void => {
       const had = pointers.delete(e.pointerId);
-      if (had && pointers.size === 0 && moved < 5 && onSelect) {
+      const dragged = dragSupport !== null;
+      if (pointers.size === 0) dragSupport = null;
+      if (had && pointers.size === 0 && moved < 5 && onSelect && !dragged) {
         const hit = downTarget?.closest?.('[data-oid]') ?? null;
         onSelect(hit ? hit.getAttribute('data-oid') : null, hit ? hit.getAttribute('data-kind') : null);
       }
@@ -297,7 +306,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       svg.removeEventListener('pointercancel', up);
       svg.removeEventListener('wheel', wheel);
     };
-  }, [interactive, onSelect]);
+  }, [interactive, onSelect, onMoveSupport]);
 
   /* ---------------------------------------------------------- animation */
   // Ambient sway is applied imperatively (no React re-render per frame): each
@@ -452,7 +461,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       <rect data-role="screen" width="100%" height="100%" fill={`url(#${uid}-vig)`} pointerEvents="none" />
       <g ref={worldRef} data-role="world">
         {grid}
-        <PotView plant={plant} uid={uid} top={bounds.minY} />
+        <PotView plant={plant} uid={uid} scene={plant.scene} />
         {items.map((i) => i.el)}
         <DebugOverlay plant={plant} flags={debug} lastSolve={lastSolve} clock={clock} version={version} />
       </g>

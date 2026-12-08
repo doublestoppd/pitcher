@@ -7,8 +7,8 @@
  * Depth (z) runs from -1 (far background) to +1 (nearest the viewer).
  */
 
-export const DATA_FORMAT_VERSION = 1;
-export const GROWTH_ALGORITHM_VERSION = '0.4.0';
+export const DATA_FORMAT_VERSION = 2;
+export const GROWTH_ALGORITHM_VERSION = '0.5.0';
 
 export interface Vec {
   x: number;
@@ -61,6 +61,10 @@ export interface Genome {
   branchingProbability: number;
   /** Probability per growth event of starting a basal shoot. */
   basalProbability: number;
+  /** Nodes the main vine grows before it stops for good (side shoots are shorter). */
+  vineLength: number;
+  /** Most vines the plant carries at once; pruning frees a slot. */
+  maxVines: number;
   leafLength: number;
   /** Leaf width as a fraction of its length. */
   leafWidth: number;
@@ -120,6 +124,10 @@ export interface Vine {
   side: number;
   active: boolean;
   bornAt: number;
+  /** Length (in nodes) at which this vine stops growing. Fixed at birth. */
+  maxNodes: number;
+  /** True once the player has cut this vine; a cut vine never regrows from its end. */
+  pruned?: boolean;
 }
 
 export interface GrowthNode {
@@ -240,7 +248,7 @@ export interface Pitcher {
   stage: PitcherStage;
 }
 
-export type GrowthEventType = 'extend' | 'branch' | 'basal' | 'develop';
+export type GrowthEventType = 'extend' | 'branch' | 'basal' | 'develop' | 'prune' | 'support';
 
 export interface GrowthEvent {
   index: number;
@@ -253,6 +261,11 @@ export interface GrowthEvent {
   score?: number;
   pitcher?: 'placed' | 'adjusted' | 'deferred' | 'none';
   dt?: number;
+  /** Prune events: how many nodes the cut vine kept and what was destroyed. */
+  kept?: number;
+  removed?: { vines: number; leaves: number; pitchers: number };
+  /** Support events: what changed. */
+  note?: string;
 }
 
 export interface SceneConfig {
@@ -260,8 +273,20 @@ export interface SceneConfig {
   potHeight: number;
   /** y of the surface the pot stands on. */
   groundY: number;
-  /** x of a vertical support the vines are attracted to, or null. */
-  trellisX: number | null;
+  /** Supports the player has placed. Only future growth responds to them. */
+  supports: Support[];
+}
+
+export type SupportKind = 'stake' | 'trellis' | 'arch';
+
+export interface Support {
+  id: string;
+  kind: SupportKind;
+  /** Centre x on the soil line. */
+  x: number;
+  height: number;
+  /** Span of a trellis or arch (ignored for a stake). */
+  width: number;
 }
 
 export interface Plant {
@@ -282,6 +307,11 @@ export interface Plant {
   pitchers: Record<string, Pitcher>;
   history: GrowthEvent[];
   eventCounter: number;
+  /** Next vine id number (ids are never reused, even after pruning). */
+  vineCounter: number;
+  /** New shoots the plant owes after pruning, and the cut vine they should prefer to sprout from. */
+  pendingShoots: number;
+  regrowVineId: string | null;
   /** Clock value at which the next time-driven growth event is due. */
   nextGrowthAt: number;
 }

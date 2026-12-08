@@ -6,9 +6,9 @@ import { leafGrowthAt, pitcherDevAt, tendrilExtAt, vineSegments } from './pose';
 import { rngFor } from './rng';
 import { HABIT_TRAITS, solveExtension } from './solver';
 import type { SolveDebug } from './solver';
-import { getIndex, stemCircles } from './spatial';
+import { getIndex, invalidateIndex, stemCircles } from './spatial';
 import { DATA_FORMAT_VERSION, GROWTH_ALGORITHM_VERSION, PITCHER_LIFESPAN } from './types';
-import type { Genome, GrowthEvent, Plant, PlantStage, SolverConfig, Vine } from './types';
+import type { Genome, GrowthEvent, Plant, PlantStage, SolverConfig, Support, SupportKind, Vine } from './types';
 
 /**
  * Growth simulation. Works without any renderer.
@@ -28,7 +28,8 @@ function sceneFor(genome: Genome): Plant['scene'] {
     potHeight,
     // trailing plants are displayed on a tall stand so vines have room to hang
     groundY: genome.habit === 'trailing' ? potHeight + 560 : potHeight,
-    trellisX: genome.habit === 'climbing' ? 0 : null,
+    // climbers start with a stake about three quarters as tall as the main vine will get
+    supports: genome.habit === 'climbing' ? [{ id: 's0', kind: 'stake', x: 0, height: Math.round(genome.vineLength * genome.internodeLength * HABIT_TRAITS.climbing.internode * 0.72), width: 0 }] : [],
   };
 }
 
@@ -52,6 +53,7 @@ export function createPlant(seed: number, genomePatch?: Partial<Genome>, solver?
     side,
     active: true,
     bornAt: 0,
+    maxNodes: genome.vineLength,
   };
   const plant: Plant = {
     formatVersion: DATA_FORMAT_VERSION,
@@ -70,6 +72,9 @@ export function createPlant(seed: number, genomePatch?: Partial<Genome>, solver?
     pitchers: {},
     history: [],
     eventCounter: 0,
+    vineCounter: 1,
+    pendingShoots: 0,
+    regrowVineId: null,
     nextGrowthAt: 0,
   };
   if (solver) {
@@ -105,7 +110,10 @@ export function refreshDevelopment(plant: Plant, senescence = false): void {
     p.dev = pitcherDevAt(p, c);
     p.stage = senescence && c - p.bornAt > PITCHER_LIFESPAN ? 'senescent' : pitcherStageOf(p.dev);
   }
-  plant.stage = plantStage(plant);
+  // the life stage never goes backwards (pruning the main vine does not make the plant a seedling again)
+  const order: PlantStage[] = ['seedling', 'rosette', 'climbing', 'mature'];
+  const now = plantStage(plant);
+  if (order.indexOf(now) > order.indexOf(plant.stage)) plant.stage = now;
 }
 
 /* ---------------------------------------------------------------- events */
@@ -125,6 +133,7 @@ export function extendVine(plant: Plant, vine: Vine, solver: SolverConfig): Solv
   if (pitcher) plant.pitchers[pitcher.id] = pitcher;
   vine.nodeIds.push(node.id);
   vine.wander = result.wander;
+  if (vine.nodeIds.length >= vine.maxNodes) vine.active = false; // full length: this vine is finished
   getIndex(plant).insertAll(result.circles);
   record(plant, {
     type: 'extend',
@@ -143,25 +152,30 @@ function countKind(plant: Plant, kind: Vine['kind']): number {
   return plant.vineOrder.filter((id) => plant.vines[id].kind === kind).length;
 }
 
-function startLateral(plant: Plant): Vine | null {
+function startLateral(plant: Plant, preferVineId: string | null = null): Vine | null {
   const g = plant.genome;
   const r = rngFor(plant.seed, 'lateral', plant.eventCounter);
   const eligible: string[] = [];
+  let preferred: string | null = null;
   for (const vid of plant.vineOrder) {
     const vine = plant.vines[vid];
     const ids = vine.nodeIds;
-    for (let i = 0; i < ids.length - 2; i++) {
+    // a finished or cut vine can sprout right up to its last node; a growing one keeps its tip clear
+    const upto = vine.active ? ids.length - 2 : ids.length;
+    for (let i = 0; i < upto; i++) {
       const n = plant.nodes[ids[i]];
-      if (n.branchVineId === null && n.ontogeny >= g.juvenileNodes + 1) eligible.push(n.id);
+      if (n.branchVineId !== null) continue;
+      if (vid === preferVineId && i >= 1) preferred = n.id; // the highest free node below the cut
+      if (n.ontogeny >= g.juvenileNodes + 1) eligible.push(n.id);
     }
   }
-  if (!eligible.length) return null;
-  const node = plant.nodes[r.pick(eligible)];
+  if (!eligible.length && !preferred) return null;
+  const node = plant.nodes[preferred ?? r.pick(eligible)];
   const parent = plant.vines[node.vineId];
   const leaf = node.leafId ? plant.leaves[node.leafId] : null;
   // a lateral shoot arises in the leaf axil, so it starts on the leaf's side
   const side = leaf ? (Math.sin(leaf.angle - node.heading) >= 0 ? 1 : -1) : r.chance(0.5) ? 1 : -1;
-  const id = `v${plant.vineOrder.length}`;
+  const id = `v${plant.vineCounter++}`;
   const vine: Vine = {
     id,
     kind: 'lateral',
@@ -178,6 +192,7 @@ function startLateral(plant: Plant): Vine | null {
     side,
     active: true,
     bornAt: plant.clock,
+    maxNodes: Math.max(MIN_SHOOT, Math.min(shootRoom(plant), Math.round(g.vineLength * r.range(0.4, 0.65)))),
   };
   node.branchVineId = id; // records the relationship; the node's geometry is untouched
   plant.vines[id] = vine;
@@ -191,7 +206,7 @@ function startBasal(plant: Plant): Vine {
   const r = rngFor(plant.seed, 'basal', plant.eventCounter);
   const existing = countKind(plant, 'basal');
   const side = existing % 2 === 0 ? -plant.vines.v0.side : plant.vines.v0.side;
-  const id = `v${plant.vineOrder.length}`;
+  const id = `v${plant.vineCounter++}`;
   const vine: Vine = {
     id,
     kind: 'basal',
@@ -208,6 +223,7 @@ function startBasal(plant: Plant): Vine {
     side,
     active: true,
     bornAt: plant.clock,
+    maxNodes: Math.max(MIN_SHOOT, Math.min(shootRoom(plant), Math.round(g.vineLength * r.range(0.6, 0.9)))),
   };
   plant.vines[id] = vine;
   plant.vineOrder.push(id);
@@ -215,47 +231,204 @@ function startBasal(plant: Plant): Vine {
   return vine;
 }
 
+const MIN_SHOOT = 5;
+
+/** Total nodes the plant may carry: the main vine plus its allowance of side shoots. */
+export function nodeBudget(plant: Plant): number {
+  const g = plant.genome;
+  return Math.round(g.vineLength * (1 + Math.max(0, g.maxVines - 1) * 0.7));
+}
+
+/**
+ * How many nodes a NEW shoot could have right now (0 = none may start).
+ * Two limits apply: the number of uncut vines, and the plant's node budget.
+ * A cut vine no longer counts as a vine, and the length it lost returns to the
+ * budget — so pruning is what makes room for new growth.
+ */
+export function shootRoom(plant: Plant): number {
+  const live = plant.vineOrder.filter((id) => !plant.vines[id].pruned).length;
+  if (live >= plant.genome.maxVines) return 0;
+  // room already promised to vines that are still growing is not available
+  let committed = 0;
+  for (const id of plant.vineOrder) {
+    const v = plant.vines[id];
+    committed += v.active ? Math.max(v.maxNodes, v.nodeIds.length) : v.nodeIds.length;
+  }
+  const room = nodeBudget(plant) - committed;
+  return room >= MIN_SHOOT ? room : 0;
+}
+
+/** True when every vine has reached its length and there is no room for a new shoot. */
+export function isFullGrown(plant: Plant): boolean {
+  return shootRoom(plant) === 0 && plant.vineOrder.every((id) => !plant.vines[id].active);
+}
+
 /**
  * One growth event: usually extends an existing vine by a node, occasionally
- * starts a lateral branch or a basal shoot (which immediately gets its first node).
+ * starts a lateral branch or a basal shoot (which immediately gets its first
+ * node). Returns null when the plant is full grown: every vine has reached its
+ * length and the vine limit is reached, so nothing can grow until one is pruned.
  */
-export function growStep(plant: Plant, solver: SolverConfig): SolveDebug {
+export function growStep(plant: Plant, solver: SolverConfig): SolveDebug | null {
   const g = plant.genome;
   const r = rngFor(plant.seed, 'event', plant.eventCounter);
   const main = plant.vines.v0;
   const mainLen = main.nodeIds.length;
   const laterals = countKind(plant, 'lateral');
   const basals = countKind(plant, 'basal');
+  const canStart = shootRoom(plant) > 0;
   let vine: Vine | null = null;
 
   const traits = HABIT_TRAITS[g.habit];
-  if (mainLen >= g.juvenileNodes + 4 && r.chance((g.branchingProbability * traits.branch) / (1 + laterals * 0.35))) {
+  if (canStart && plant.pendingShoots > 0) {
+    // the plant answers a pruning cut: a shoot from just below the cut, else from the base
+    vine = startLateral(plant, plant.regrowVineId && plant.vines[plant.regrowVineId] ? plant.regrowVineId : null) ?? startBasal(plant);
+    plant.pendingShoots--;
+    plant.regrowVineId = null;
+  }
+  if (!vine && canStart && mainLen >= g.juvenileNodes + 4 && r.chance((g.branchingProbability * traits.branch) / (1 + laterals * 0.35))) {
     vine = startLateral(plant);
   }
-  if (!vine && mainLen >= g.juvenileNodes + traits.basalFrom && basals < 4 && r.chance((g.basalProbability * traits.basal) / (1 + basals * 0.6))) {
+  if (!vine && canStart && mainLen >= g.juvenileNodes + traits.basalFrom && basals < 4 && r.chance((g.basalProbability * traits.basal) / (1 + basals * 0.6))) {
     vine = startBasal(plant);
   }
   if (!vine) {
     const active = plant.vineOrder.map((id) => plant.vines[id]).filter((v) => v.active);
-    // younger shoots catch up; the main vine keeps a mild priority
-    const weights = active.map((v) => (v.kind === 'main' ? 1.15 : 0.85) * (v.nodeIds.length < 3 ? 1.6 : 1));
-    vine = r.weighted(active, weights);
+    if (active.length) {
+      // younger shoots catch up; the main vine keeps a mild priority
+      const weights = active.map((v) => (v.kind === 'main' ? 1.15 : 0.85) * (v.nodeIds.length < 3 ? 1.6 : 1));
+      vine = r.weighted(active, weights);
+    } else if (canStart) {
+      // every vine is finished but there is room: growth continues from a new shoot
+      vine = startLateral(plant) ?? startBasal(plant);
+    } else {
+      return null;
+    }
   }
   const debug = extendVine(plant, vine, solver);
   refreshDevelopment(plant);
   return debug;
 }
 
-/** Manually triggered growth: one event per plastochron. */
+/** Manually triggered growth: one event per plastochron. Stops early if the plant is full grown. */
 export function growNodes(plant: Plant, count: number, solver: SolverConfig): SolveDebug | null {
   let last: SolveDebug | null = null;
   for (let i = 0; i < count; i++) {
-    last = growStep(plant, solver);
+    const dbg = growStep(plant, solver);
+    if (!dbg) break;
+    last = dbg;
     plant.clock += 1;
     plant.nextGrowthAt = plant.clock;
   }
   refreshDevelopment(plant);
   return last;
+}
+
+/* ---------------------------------------------------------------- pruning */
+
+export interface PruneImpact {
+  vineId: string;
+  /** Nodes the cut vine keeps (0 = the whole vine goes). */
+  keep: number;
+  /** Vines removed entirely (side shoots of the removed part, and the vine itself when keep is 0). */
+  vineIds: string[];
+  nodeIds: string[];
+  leaves: number;
+  pitchers: number;
+}
+
+/**
+ * What cutting `vineId` back to `keep` nodes would destroy, or null if the cut
+ * is not allowed (nothing beyond it, or it would remove the main vine's base).
+ */
+export function pruneImpact(plant: Plant, vineId: string, keep: number): PruneImpact | null {
+  const vine = plant.vines[vineId];
+  if (!vine) return null;
+  const min = vine.kind === 'main' ? 2 : 0;
+  if (keep < min || keep >= vine.nodeIds.length) return null;
+  const nodeIds = vine.nodeIds.slice(keep);
+  const vineIds: string[] = keep === 0 ? [vineId] : [];
+  for (let i = 0; i < nodeIds.length; i++) {
+    const child = plant.nodes[nodeIds[i]].branchVineId;
+    if (child && plant.vines[child]) {
+      vineIds.push(child);
+      nodeIds.push(...plant.vines[child].nodeIds);
+    }
+  }
+  let leaves = 0;
+  let pitchers = 0;
+  for (const id of nodeIds) {
+    const leaf = plant.leaves[`${id}.leaf`];
+    if (!leaf) continue;
+    leaves++;
+    const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
+    if (t?.pitcherId && plant.pitchers[t.pitcherId]) pitchers++;
+  }
+  return { vineId, keep, vineIds, nodeIds, leaves, pitchers };
+}
+
+/**
+ * Cut a vine back to `keep` nodes. Everything beyond the cut — nodes, leaves,
+ * tendrils, pitchers and any side shoots growing from them — is destroyed for
+ * good. Nothing that remains is altered. The cut vine never grows again; the
+ * freed slot lets the plant start a new shoot at its next growth event.
+ */
+export function pruneVine(plant: Plant, vineId: string, keep: number): PruneImpact | null {
+  const impact = pruneImpact(plant, vineId, keep);
+  if (!impact) return null;
+  const vine = plant.vines[vineId];
+  for (const id of impact.nodeIds) {
+    const node = plant.nodes[id];
+    const leaf = node.leafId ? plant.leaves[node.leafId] : null;
+    if (leaf) {
+      const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
+      if (t) {
+        if (t.pitcherId) delete plant.pitchers[t.pitcherId];
+        delete plant.tendrils[t.id];
+      }
+      delete plant.leaves[leaf.id];
+    }
+    delete plant.nodes[id];
+  }
+  for (const id of impact.vineIds) {
+    const v = plant.vines[id];
+    // a surviving parent node forgets the shoot it carried (its geometry is untouched)
+    if (v.parentNodeId && plant.nodes[v.parentNodeId]) plant.nodes[v.parentNodeId].branchVineId = null;
+    delete plant.vines[id];
+  }
+  plant.vineOrder = plant.vineOrder.filter((id) => plant.vines[id]);
+  if (keep > 0) {
+    vine.nodeIds = vine.nodeIds.slice(0, keep);
+    vine.active = false;
+    vine.pruned = true;
+  }
+  plant.pendingShoots += 1;
+  plant.regrowVineId = keep > 0 ? vineId : null;
+  invalidateIndex(plant);
+  record(plant, { type: 'prune', vineId, kept: keep, removed: { vines: impact.vineIds.length, leaves: impact.leaves, pitchers: impact.pitchers } });
+  refreshDevelopment(plant);
+  return impact;
+}
+
+/* --------------------------------------------------------------- supports */
+
+export function addSupport(plant: Plant, kind: SupportKind, x: number): Support {
+  const g = plant.genome;
+  const tall = Math.round(g.vineLength * g.internodeLength * 0.7);
+  const n = plant.scene.supports.reduce((m, s) => Math.max(m, parseInt(s.id.slice(1), 10) + 1), 0);
+  const support: Support = { id: `s${n}`, kind, x, height: kind === 'stake' ? tall : Math.round(tall * 0.6), width: kind === 'stake' ? 0 : kind === 'arch' ? 420 : 260 };
+  plant.scene = { ...plant.scene, supports: [...plant.scene.supports, support] };
+  record(plant, { type: 'support', note: `add ${kind} ${support.id}` });
+  return support;
+}
+
+export function updateSupport(plant: Plant, id: string, patch: Partial<Pick<Support, 'x' | 'height' | 'width'>>): void {
+  plant.scene = { ...plant.scene, supports: plant.scene.supports.map((s) => (s.id === id ? { ...s, ...patch } : s)) };
+}
+
+export function removeSupport(plant: Plant, id: string): void {
+  plant.scene = { ...plant.scene, supports: plant.scene.supports.filter((s) => s.id !== id) };
+  record(plant, { type: 'support', note: `remove ${id}` });
 }
 
 /**
@@ -270,7 +443,7 @@ export function advanceTime(plant: Plant, dt: number, solver: SolverConfig, grow
     let guard = 0;
     while (plant.nextGrowthAt <= end && guard++ < 500) {
       plant.clock = Math.max(plant.clock, plant.nextGrowthAt);
-      last = growStep(plant, solver);
+      last = growStep(plant, solver) ?? last;
       plant.nextGrowthAt += 1;
     }
   } else {

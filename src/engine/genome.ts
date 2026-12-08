@@ -85,8 +85,11 @@ export function createGenome(seed: number): Genome {
   const upperFamily = r.weighted<PitcherFamily>(['funnel', 'cylindrical', 'hourglass'], [5, 1.5, 1.5]);
   const leafLength = r.range(96, 150);
 
+  const limits = sizeLimitsFor(habit, seed);
   return {
     habit,
+    vineLength: limits.vineLength,
+    maxVines: limits.maxVines,
     internodeLength: r.range(30, 54),
     internodeVariation: r.range(0.1, 0.28),
     juvenileNodes: r.int(6, 9),
@@ -122,6 +125,20 @@ export function createGenome(seed: number): Genome {
   };
 }
 
+/** Size limits by habit: how long the main vine gets and how many vines the plant carries. */
+export function sizeLimitsFor(habit: GrowthHabit, seed: number): { vineLength: number; maxVines: number } {
+  const r = rngFor(seed, 'limits');
+  const base: Record<GrowthHabit, [number, number, number, number]> = {
+    upright: [26, 34, 4, 6],
+    arching: [30, 40, 4, 6],
+    climbing: [38, 50, 4, 6],
+    spreading: [22, 30, 6, 8],
+    trailing: [30, 42, 5, 7],
+  };
+  const [a, b, c, d] = base[habit];
+  return { vineLength: r.int(a, b), maxVines: r.int(c, d) };
+}
+
 /** Genome fields the UI exposes as sliders. All of them only affect FUTURE growth. */
 export interface GenomeControl {
   key: keyof Genome;
@@ -145,5 +162,7 @@ export const GENOME_CONTROLS: GenomeControl[] = [
   { key: 'pitcherChance', label: 'Pitcher frequency', min: 0, max: 1, step: 0.01 },
   { key: 'branchingProbability', label: 'Branching frequency', min: 0, max: 0.4, step: 0.01 },
   { key: 'basalProbability', label: 'Basal shoot frequency', min: 0, max: 0.25, step: 0.01 },
+  { key: 'vineLength', label: 'Vine length (new vines)', min: 8, max: 90, step: 1 },
+  { key: 'maxVines', label: 'Vine limit', min: 1, max: 14, step: 1 },
   { key: 'depthVariation', label: 'Depth variation', min: 0, max: 1, step: 0.01 },
 ];

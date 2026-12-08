@@ -7,6 +7,7 @@ import type { StemSegment } from './pose';
 import { Rng, rngFor } from './rng';
 import { getIndex, leafCircles, pitcherCircles, stemCircles, tendrilCircles } from './spatial';
 import type { Circle, SpatialIndex } from './spatial';
+import { nearestSupport } from './supports';
 import { PITCHER_DELAY } from './types';
 import type { GrowthNode, Leaf, Pitcher, PitcherAppearance, PitcherShapeParams, Plant, SolverConfig, Tendril, Vec, Vine } from './types';
 
@@ -100,7 +101,17 @@ export const HABIT_TRAITS: Record<Plant['genome']['habit'], HabitTraits> = {
 };
 
 /** Heading the vine would like to take at this point, given the plant's growth habit. */
-export function targetHeading(plant: Plant, vine: Vine, pos: Vec, ontogeny: number): number {
+/** Nodes at the end of a vine that are out of reach of every support (0 if the tip is supported). */
+function freeRun(plant: Plant, vine: Vine): number {
+  let n = 0;
+  for (let i = vine.nodeIds.length - 1; i >= 0 && n < 80; i--) {
+    if (nearestSupport(plant.scene, plant.nodes[vine.nodeIds[i]].pos)) break;
+    n++;
+  }
+  return n;
+}
+
+export function targetHeading(plant: Plant, vine: Vine, pos: Vec, ontogeny: number, heading: number = UP): number {
   const g = plant.genome;
   const e = Math.max(0, ontogeny - g.juvenileNodes);
   const side = vine.side;
@@ -122,12 +133,27 @@ export function targetHeading(plant: Plant, vine: Vine, pos: Vec, ontogeny: numb
       break;
   }
   if (vine.kind !== 'main' && g.habit !== 'trailing' && g.habit !== 'arching') target += side * 0.28;
-  if (plant.scene.trellisX !== null && e > 0) {
-    target = UP + clamp((plant.scene.trellisX - pos.x) * 0.014, -0.8, 0.8);
-  } else {
+  const hit = e > 0 && plant.scene.supports.length ? nearestSupport(plant.scene, pos) : null;
+  let supported = false;
+  if (hit) {
+    // follow the rail in whichever direction suits the way the vine is already going (with a bias upward)
+    const pref = { x: Math.cos(heading) * 0.6, y: Math.sin(heading) * 0.6 - 0.5 };
+    const fwd = hit.tangent.x * pref.x + hit.tangent.y * pref.y >= 0;
+    const tx = fwd ? hit.tangent.x : -hit.tangent.x;
+    const ty = fwd ? hit.tangent.y : -hit.tangent.y;
+    const room = fwd ? hit.ahead : hit.behind;
+    if (room > 24) {
+      // aim at a point a little further along the rail: pulls the vine in, then keeps it alongside
+      const look = Math.min(room, 55);
+      target = Math.atan2(hit.point.y + ty * look - pos.y, hit.point.x + tx * look - pos.x);
+      supported = true;
+    }
+  }
+  if (!supported) {
     // an unsupported vine bends over under its own weight once it outgrows its stiffness
     const traits = HABIT_TRAITS[g.habit];
-    const free = vine.kind === 'main' ? e : vine.nodeIds.length;
+    const own = vine.kind === 'main' ? e : vine.nodeIds.length;
+    const free = plant.scene.supports.length ? Math.min(own, freeRun(plant, vine)) : own;
     const stiff = traits.support * Math.sqrt(vine.thicknessScale);
     target += side * smoothstep(stiff, stiff + 16, free) * traits.sag;
   }
@@ -665,7 +691,7 @@ export function solveExtension(plant: Plant, vine: Vine, solver: SolverConfig): 
     ontogeny,
     nodeId,
     tip,
-    target: targetHeading(plant, vine, tip.pos, ontogeny),
+    target: targetHeading(plant, vine, tip.pos, ontogeny, tip.heading),
     wander,
     wantsPitcher,
     identity: wantsPitcher ? pitcherIdentity(plant, `${nodeId}.pitcher`, ontogeny) : null,

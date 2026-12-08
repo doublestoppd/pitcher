@@ -172,6 +172,11 @@ export function buildIndex(plant: Plant): SpatialIndex {
 }
 
 /** Spatial index of a plant; rebuilt lazily (e.g. after loading from JSON). */
+/** Drop the cached index (after organs were removed); it is rebuilt on next use. */
+export function invalidateIndex(plant: Plant): void {
+  indexCache.delete(plant);
+}
+
 export function getIndex(plant: Plant): SpatialIndex {
   let idx = indexCache.get(plant);
   if (!idx) {
@@ -187,6 +192,10 @@ export function plantBounds(plant: Plant): Bounds {
   growBounds(b, -s.potWidth / 2 - 10, 0);
   growBounds(b, s.potWidth / 2 + 10, s.potHeight + 6);
   for (const c of getIndex(plant).all) growBounds(b, c.x, c.y, c.r + 4);
+  for (const sup of s.supports) {
+    growBounds(b, sup.x - sup.width / 2 - 8, -sup.height - 8);
+    growBounds(b, sup.x + sup.width / 2 + 8, 0);
+  }
   return b;
 }
 

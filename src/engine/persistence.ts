@@ -1,4 +1,5 @@
 import { DATA_FORMAT_VERSION, DEFAULT_SOLVER } from './types';
+import { sizeLimitsFor } from './genome';
 import type { Plant, SolverConfig } from './types';
 
 /** Versioned save file. The plant itself is plain JSON. */
@@ -23,7 +24,32 @@ export function serializePlant(plant: Plant, solver: SolverConfig): string {
   return JSON.stringify(file);
 }
 
-/** Upgrade hook for older save formats. Only version 1 exists so far. */
+/** Version 1 -> 2: vine length limits, vine ids that survive pruning, and supports instead of the single trellis line. */
+function upgradeToV2(p: Plant): void {
+  const limits = sizeLimitsFor(p.genome.habit, p.seed);
+  if (typeof p.genome.vineLength !== 'number') p.genome.vineLength = limits.vineLength;
+  // an old plant is never forced to shed vines: its limit is at least what it already carries
+  if (typeof p.genome.maxVines !== 'number') p.genome.maxVines = Math.max(limits.maxVines, p.vineOrder.length);
+  for (const id of p.vineOrder) {
+    const v = p.vines[id];
+    if (typeof v.maxNodes !== 'number') {
+      v.maxNodes = Math.max(v.nodeIds.length, Math.round(p.genome.vineLength * (v.kind === 'main' ? 1 : v.kind === 'basal' ? 0.75 : 0.55)));
+      if (v.nodeIds.length >= v.maxNodes) v.active = false;
+    }
+  }
+  if (typeof p.vineCounter !== 'number') p.vineCounter = p.vineOrder.reduce((m, id) => Math.max(m, parseInt(id.slice(1), 10) + 1), 1);
+  if (typeof p.pendingShoots !== 'number') p.pendingShoots = 0;
+  if (p.regrowVineId === undefined) p.regrowVineId = null;
+  const scene = p.scene as Plant['scene'] & { trellisX?: number | null };
+  if (!Array.isArray(scene.supports)) {
+    const tall = Math.round(p.genome.vineLength * p.genome.internodeLength * 0.9);
+    scene.supports = typeof scene.trellisX === 'number' ? [{ id: 's0', kind: 'stake', x: scene.trellisX, height: tall, width: 0 }] : [];
+  }
+  delete scene.trellisX;
+  p.formatVersion = 2;
+}
+
+/** Upgrade hook for older save formats. */
 function migrate(file: SaveFile): SaveFile {
   if (file.formatVersion > DATA_FORMAT_VERSION) {
     throw new Error(`Save file is from a newer format (v${file.formatVersion}); this build reads up to v${DATA_FORMAT_VERSION}.`);
@@ -40,6 +66,7 @@ export function deserializePlant(json: string): { plant: Plant; solver: SolverCo
     if (typeof p[key] !== 'object' || p[key] === null) throw new Error(`Plant file is missing "${key}".`);
   }
   if (typeof p.genome.stemZigzag !== 'number') p.genome.stemZigzag = 0; // added in algorithm 0.2.0
+  upgradeToV2(p);
   return { plant: p, solver: { ...DEFAULT_SOLVER, ...file.solver } };
 }
 

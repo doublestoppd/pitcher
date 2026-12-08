@@ -117,7 +117,7 @@ describe('growth engine', () => {
 
   it('stays fast and mostly collision-free with 100+ pitchers', () => {
     const t0 = performance.now();
-    const p = growPlantTo(555, 150, DEFAULT_SOLVER, { pitcherChance: 0.95, branchingProbability: 0.15 });
+    const p = growPlantTo(555, 150, DEFAULT_SOLVER, { pitcherChance: 0.95, branchingProbability: 0.15, vineLength: 60, maxVines: 12 });
     const ms = performance.now() - t0;
     const stats = plantStats(p);
     const col = countCollisions(p);
