@@ -15,6 +15,7 @@ import type { SceneHandle } from './render/PlantScene';
 import { download, svgToPng } from './render/exporters';
 import { Gallery } from './ui/Gallery';
 import { Inspector } from './ui/Inspector';
+import { Specimens } from './ui/Specimens';
 import { Note, Row, Section, Slider, Toggle } from './ui/controls';
 
 const DEBUG_LABELS: Array<[keyof DebugFlags, string]> = [
@@ -33,7 +34,7 @@ const DEBUG_LABELS: Array<[keyof DebugFlags, string]> = [
 const INITIAL_SEED = 2718;
 
 export function App() {
-  const [mode, setMode] = useState<'lab' | 'gallery'>('lab');
+  const [mode, setMode] = useState<'lab' | 'gallery' | 'pitchers'>('lab');
   const [solver, setSolver] = useState<SolverConfig>(DEFAULT_SOLVER);
   const solverRef = useRef(solver);
   solverRef.current = solver;
@@ -198,6 +199,15 @@ export function App() {
           >
             Gallery
           </button>
+          <button
+            className={mode === 'pitchers' ? 'active' : ''}
+            onClick={() => {
+              setAuto(false);
+              setMode('pitchers');
+            }}
+          >
+            Pitchers
+          </button>
         </div>
         {mode === 'lab' && (
           <div className="stats">
@@ -228,7 +238,9 @@ export function App() {
         )}
       </header>
 
-      {mode === 'gallery' ? (
+      {mode === 'pitchers' ? (
+        <Specimens />
+      ) : mode === 'gallery' ? (
         <Gallery
           solver={solver}
           onOpen={(p) => {

@@ -32,27 +32,27 @@ interface FamilyDef {
 export const PITCHER_FAMILIES: Record<PitcherFamily, FamilyDef> = {
   cylindrical: {
     label: 'Elongated cylindrical',
-    profile: [[0, 0.016], [0.1, 0.05], [0.24, 0.108], [0.4, 0.118], [0.62, 0.1], [0.85, 0.098], [1, 0.108]],
-    rimWidth: 0.034,
-    mouthTilt: 0.56,
+    profile: [[0, 0.016], [0.1, 0.05], [0.22, 0.1], [0.36, 0.114], [0.52, 0.092], [0.8, 0.086], [1, 0.1]],
+    rimWidth: 0.03,
+    mouthTilt: 0.64,
     mouthOpen: 0.4,
     hookLength: 0.2,
     lidSize: 0.92,
-    stature: 1.12,
+    stature: 1.2,
   },
   bulbous: {
     label: 'Bulbous / squat',
-    profile: [[0, 0.02], [0.09, 0.085], [0.26, 0.205], [0.46, 0.225], [0.7, 0.175], [0.88, 0.15], [1, 0.155]],
-    rimWidth: 0.04,
+    profile: [[0, 0.02], [0.08, 0.09], [0.24, 0.232], [0.44, 0.252], [0.64, 0.2], [0.82, 0.15], [1, 0.152]],
+    rimWidth: 0.044,
     mouthTilt: 0.42,
     mouthOpen: 0.46,
     hookLength: 0.17,
     lidSize: 0.95,
-    stature: 0.82,
+    stature: 0.8,
   },
   hourglass: {
     label: 'Hourglass',
-    profile: [[0, 0.016], [0.1, 0.065], [0.26, 0.158], [0.42, 0.16], [0.6, 0.098], [0.78, 0.094], [1, 0.14]],
+    profile: [[0, 0.016], [0.1, 0.07], [0.25, 0.172], [0.4, 0.17], [0.58, 0.084], [0.74, 0.08], [0.9, 0.122], [1, 0.152]],
     rimWidth: 0.036,
     mouthTilt: 0.5,
     mouthOpen: 0.42,
@@ -62,18 +62,18 @@ export const PITCHER_FAMILIES: Record<PitcherFamily, FamilyDef> = {
   },
   flared: {
     label: 'Flared peristome',
-    profile: [[0, 0.018], [0.1, 0.07], [0.3, 0.14], [0.55, 0.142], [0.8, 0.128], [1, 0.15]],
-    rimWidth: 0.1,
-    mouthTilt: 0.36,
-    mouthOpen: 0.5,
+    profile: [[0, 0.018], [0.1, 0.075], [0.3, 0.15], [0.55, 0.15], [0.8, 0.134], [1, 0.158]],
+    rimWidth: 0.125,
+    mouthTilt: 0.3,
+    mouthOpen: 0.56,
     hookLength: 0.19,
-    lidSize: 0.82,
-    stature: 0.92,
+    lidSize: 0.8,
+    stature: 0.9,
   },
   funnel: {
     label: 'Funnel-shaped upper',
-    profile: [[0, 0.012], [0.14, 0.03], [0.36, 0.064], [0.62, 0.118], [0.84, 0.156], [1, 0.172]],
-    rimWidth: 0.03,
+    profile: [[0, 0.012], [0.14, 0.028], [0.34, 0.055], [0.58, 0.11], [0.82, 0.166], [1, 0.19]],
+    rimWidth: 0.028,
     mouthTilt: 0.3,
     mouthOpen: 0.44,
     hookLength: 0.26,
@@ -165,7 +165,9 @@ export function buildPitcherGeom(p: PitcherShapeParams): PitcherGeom {
   };
   const nearArc = ellipsePoints(mouth.c, mouth.e, mouth.p, mouth.a, mouth.b, 0, Math.PI, 14);
   const outline = front.concat(nearArc.slice(1, -1), back.slice().reverse());
-  const hinge = { x: mouth.c.x - eTop.x * (mouth.a + mouth.rim * 0.5), y: mouth.c.y - eTop.y * (mouth.a + mouth.rim * 0.5) };
+  // the peristome rises into a short neck at the back; the lid hinges on top of it
+  const neck = mouth.rim * 0.8 + 0.014;
+  const hinge = { x: mouth.c.x - eTop.x * (mouth.a + mouth.rim * 0.55), y: mouth.c.y - eTop.y * (mouth.a + mouth.rim * 0.55) - neck };
 
   let minX = Infinity;
   let minY = Infinity;

@@ -91,34 +91,34 @@ interface PitcherProps {
   uid: string;
 }
 
-export const PitcherView = memo(function PitcherView({ plant, leaf, pitcher, appearance, clockKey, senescence, selected, uid }: PitcherProps) {
-  const clock = clockKey === SETTLED ? FAR : clockKey;
-  const c = chainPose(plant, leaf, clock);
-  if (!c.matrix || !c.dev) return null;
-  const transform = matToSvg(c.matrix);
-  const common = { 'data-oid': pitcher.id, 'data-kind': 'pitcher', 'data-anim': `pitcher:${leaf.id}`, transform };
+interface ArtworkProps {
+  pitcher: Pitcher;
+  appearance: PitcherAppearance;
+  seed: number;
+  tendrilColor: string;
+  /** 1 = freshly formed, 0 = fully coloured. */
+  youth: number;
+  /** Lid opening 0..1. */
+  lidOpen: number;
+  senescence: number;
+  selected: boolean;
+  gid: string;
+}
 
-  // Hand-drawn replacement path: an image asset is placed by its bounding box and anchors.
-  const asset = getAsset(pitcher.assetId);
-  if (asset && asset.source.kind === 'image') {
-    const b = asset.bbox;
-    return (
-      <g {...common}>
-        <image href={asset.source.href} x={b.x} y={b.y} width={b.w} height={b.h} preserveAspectRatio="none" />
-      </g>
-    );
-  }
-
-  const art = pitcherStaticArt(pitcher, plant.seed);
-  const pal = pitcherPalette(appearance, plant.genome.tendrilColor, c.dev.youth, senescence, pitcher.depth);
-  const lid = lidArt(pitcher, c.dev.lid);
-  const gid = domId(uid, pitcher.id);
+/** The layered pitcher artwork in unit asset space (no transform of its own). */
+export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth, lidOpen, senescence, selected, gid }: ArtworkProps) {
+  const art = pitcherStaticArt(pitcher, seed);
+  const pal = pitcherPalette(appearance, tendrilColor, youth, senescence, pitcher.depth);
+  const lid = lidArt(pitcher, lidOpen, seed);
   const lightSide = pitcher.facing; // keep the light coming from the upper left after mirroring
   const hi = lightSide > 0 ? 0 : 1;
   const flushed = appearance.pattern === 'flushed';
-  const patternOpacity = (0.55 + appearance.patternDensity * 0.35) * (1 - c.dev.youth * 0.6);
+  const patternOpacity = (0.55 + appearance.patternDensity * 0.35) * (1 - youth * 0.6);
+  const lidFill = mix(pal.lid, pal.lidUnder, lidOpen * 0.85);
+  const ink = '#1c1712';
+  const light = '#fffdf2';
   return (
-    <g {...common}>
+    <>
       <defs>
         <linearGradient id={`${gid}-b`} gradientUnits="userSpaceOnUse" x1="0" y1={f2(art.bottom)} x2="0" y2={f2(art.top)}>
           <stop offset="0" stopColor={pal.bodyLow} />
@@ -135,6 +135,12 @@ export const PitcherView = memo(function PitcherView({ plant, leaf, pitcher, app
         <clipPath id={`${gid}-c`}>
           <path d={art.outline} />
         </clipPath>
+        <clipPath id={`${gid}-i`}>
+          <path d={art.interior} />
+        </clipPath>
+        <clipPath id={`${gid}-l`}>
+          <path d={lid.path} />
+        </clipPath>
       </defs>
       {pitcher.depth > -0.5 && <path d={art.outline} fill={SHADOW} opacity={0.13} transform={`translate(${f2(0.035 * lightSide)} 0.05)`} />}
       {art.wings && <path d={art.wings} fill={pal.wing} stroke={pal.stroke} strokeWidth={0.004} strokeOpacity={0.6} />}
@@ -146,23 +152,75 @@ export const PitcherView = memo(function PitcherView({ plant, leaf, pitcher, app
         {art.patternStroke && (
           <path d={art.patternStroke} fill="none" stroke={pal.secondary} strokeWidth={art.patternStrokeWidth} strokeLinecap="round" opacity={patternOpacity} />
         )}
-        {art.ridges && <path d={art.ridges} fill="none" stroke="#1c1712" strokeOpacity={0.16} strokeWidth={0.007} />}
+        <path d={art.veins} fill="none" stroke={ink} strokeOpacity={0.075} strokeWidth={0.004} />
+        {art.ridges && <path d={art.ridges} fill="none" stroke={ink} strokeOpacity={0.16} strokeWidth={0.007} />}
         {/* form shading: neutral darks hugging the silhouette, so any colour keeps its volume */}
-        <path d={art.outline} fill="none" stroke="#1c1712" strokeOpacity={0.1} strokeWidth={0.16} strokeLinejoin="round" />
-        <path d={art.outline} fill="none" stroke="#1c1712" strokeOpacity={0.12} strokeWidth={0.075} strokeLinejoin="round" />
-        <path d={art.highlight[hi]} fill="none" stroke="#fffdf2" strokeOpacity={0.17} strokeWidth={0.06} strokeLinecap="round" />
-        <path d={art.highlightFine[hi]} fill="none" stroke="#fffdf2" strokeOpacity={0.22} strokeWidth={0.018} strokeLinecap="round" />
+        <path d={art.outline} fill="none" stroke={ink} strokeOpacity={0.1} strokeWidth={0.16} strokeLinejoin="round" />
+        <path d={art.outline} fill="none" stroke={ink} strokeOpacity={0.12} strokeWidth={0.075} strokeLinejoin="round" />
+        {art.hip && (
+          <>
+            <path d={art.hip} fill="none" stroke={ink} strokeOpacity={0.16} strokeWidth={0.008} strokeLinecap="round" />
+            <path d={art.hip} fill="none" stroke={light} strokeOpacity={0.14} strokeWidth={0.008} strokeLinecap="round" transform="translate(0 0.01)" />
+          </>
+        )}
+        <path d={art.highlight[hi]} fill="none" stroke={light} strokeOpacity={0.17} strokeWidth={0.06} strokeLinecap="round" />
+        <path d={art.highlightFine[hi]} fill="none" stroke={light} strokeOpacity={0.22} strokeWidth={0.018} strokeLinecap="round" />
       </g>
       <path d={art.outline} fill="none" stroke={selected ? ACCENT : pal.stroke} strokeOpacity={selected ? 1 : 0.75} strokeWidth={selected ? 0.02 : 0.0085} strokeLinejoin="round" />
       <path d={art.interior} fill={pal.interior} />
-      <path d={art.backWall} fill={pal.backWall} opacity={0.3} />
+      <g clipPath={`url(#${gid}-i)`}>
+        <path d={art.backWall} fill={pal.backWall} opacity={0.3} />
+        <path d={art.interiorSpots} fill={pal.secondary} opacity={0.4} />
+        {/* the rim and lid shade the mouth */}
+        <path d={art.interior} fill="none" stroke={ink} strokeOpacity={0.35} strokeWidth={0.03} />
+      </g>
+      <path d={art.neck} fill={pal.rim} stroke={pal.rimDark} strokeWidth={0.005} strokeOpacity={0.8} strokeLinejoin="round" />
       <path d={art.rim} fill={pal.rim} fillRule="evenodd" stroke={pal.rimDark} strokeWidth={0.005} strokeOpacity={0.8} />
-      <path d={art.ribs} fill="none" stroke={pal.rimDark} strokeOpacity={0.5} strokeWidth={0.0045} />
-      <path d={art.rimShine} fill="none" stroke="#fffdf2" strokeOpacity={0.32} strokeWidth={0.008} strokeLinecap="round" />
+      {art.rimStripes && <path d={art.rimStripes} fill={pal.rimDark} opacity={0.42} />}
+      <path d={art.ribs} fill="none" stroke={pal.rimDark} strokeOpacity={0.45} strokeWidth={0.004} />
+      <path d={art.rimShine} fill="none" stroke={light} strokeOpacity={0.34} strokeWidth={0.008} strokeLinecap="round" />
       <path d={lid.spur} fill="none" stroke={pal.stroke} strokeWidth={0.008} strokeLinecap="round" />
-      <path d={lid.path} fill={pal.lid} stroke={darken(pal.lid, 0.45)} strokeWidth={0.0075} strokeOpacity={0.8} />
-      <path d={lid.keel} fill="none" stroke={darken(pal.lid, 0.4)} strokeOpacity={0.4} strokeWidth={0.006} />
-      <path d={lid.path} fill="#fffdf2" opacity={0.07 + 0.05 * c.dev.lid} />
+      <path d={lid.path} fill={lidFill} />
+      <g clipPath={`url(#${gid}-l)`}>
+        <path d={lid.specks} fill={pal.secondary} opacity={0.3 + 0.25 * (1 - youth)} />
+        <path d={lid.path} fill="none" stroke={ink} strokeOpacity={0.13} strokeWidth={0.05} />
+        <path d={lid.keel} fill="none" stroke={light} strokeOpacity={0.2} strokeWidth={0.022} strokeLinecap="round" />
+      </g>
+      <path d={lid.keel} fill="none" stroke={darken(lidFill, 0.45)} strokeOpacity={0.45} strokeWidth={0.005} />
+      <path d={lid.path} fill="none" stroke={darken(lidFill, 0.5)} strokeWidth={0.0075} strokeOpacity={0.8} strokeLinejoin="round" />
+    </>
+  );
+}
+
+export const PitcherView = memo(function PitcherView({ plant, leaf, pitcher, appearance, clockKey, senescence, selected, uid }: PitcherProps) {
+  const clock = clockKey === SETTLED ? FAR : clockKey;
+  const c = chainPose(plant, leaf, clock);
+  if (!c.matrix || !c.dev) return null;
+  const common = { 'data-oid': pitcher.id, 'data-kind': 'pitcher', 'data-anim': `pitcher:${leaf.id}`, transform: matToSvg(c.matrix) };
+
+  // Hand-drawn replacement path: an image asset is placed by its bounding box and anchors.
+  const asset = getAsset(pitcher.assetId);
+  if (asset && asset.source.kind === 'image') {
+    const b = asset.bbox;
+    return (
+      <g {...common}>
+        <image href={asset.source.href} x={b.x} y={b.y} width={b.w} height={b.h} preserveAspectRatio="none" />
+      </g>
+    );
+  }
+  return (
+    <g {...common}>
+      <PitcherArtwork
+        pitcher={pitcher}
+        appearance={appearance}
+        seed={plant.seed}
+        tendrilColor={plant.genome.tendrilColor}
+        youth={c.dev.youth}
+        lidOpen={c.dev.lid}
+        senescence={senescence}
+        selected={selected}
+        gid={domId(uid, pitcher.id)}
+      />
     </g>
   );
 });

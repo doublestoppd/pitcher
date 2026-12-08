@@ -4,6 +4,7 @@ A standalone laboratory for the procedural plant engine behind a virtual-pet gam
 
 ![Lab](docs/lab.png)
 ![Gallery](docs/gallery.png)
+![Pitcher specimen sheet](docs/pitchers.png)
 
 ```bash
 npm install
@@ -24,7 +25,8 @@ npm run build:standalone   # rebuilds nepenthes-lab.html, a single self-containe
 - **Botany.** Full juvenile rosette (lower pitchers often resting on the soil) that elongates into a climbing stem which zig-zags at its nodes and bends over under its own weight once it outgrows its support; spiral or alternate phyllotaxis; lower pitchers (winged, facing their tendril) and upper pitchers (attached at the back, often on a coiled tendril); five pitcher families; lateral branches from leaf axils and basal shoots; five growth habits and an optional trellis.
 - **Development.** Leaves emerge, unfurl and expand; pitchers go tendril → bud → inflation → closed → lid opening → mature (→ optional senescence). All of it is a pure function of the plant's clock.
 - **2.5D.** Every organ has a depth that drives draw order, scale, tint, foreshortening and cast shadows.
-- **Lab UI.** Seed and growth controls, genome sliders, solver weights, ten debug overlays, inspector, per-pitcher customisation with themes, gallery mode, statistics, save/load, JSON/SVG/PNG export.
+- **Pitcher artwork.** Five families with distinct silhouettes. Each pitcher is layered: wings and fringe, body gradient, pattern, longitudinal veins, hip crease, form shading, interior with back wall and spots, ribbed peristome (striped on some individuals, wide and wavy on the flared family) rising to a neck, and an ovate lid with keel, spur and specks. The **Pitchers** tab draws every family, morph, developmental stage and theme with the same component the scene uses.
+- **Lab UI.** Seed and growth controls, genome sliders, solver weights, ten debug overlays, inspector, per-pitcher customisation with themes, gallery mode, pitcher specimen sheet, statistics, save/load, JSON/SVG/PNG export.
 
 ## Layout
 
@@ -49,7 +51,7 @@ src/render/          SVG renderer (consumes plant state, decides nothing biologi
   PlantScene.tsx     depth sorting, camera, imperative sway loop, SVG export
   DebugOverlay.tsx   developer visualisations
   animation.ts       ambient sway functions
-src/ui/              control panel, inspector, gallery
+src/ui/              control panel, inspector, gallery, specimen sheet
 tests/               determinism, stability, attachment, round-trip, scale
 ```
 
@@ -66,7 +68,8 @@ Register an `AssetDefinition` with the same id (for example `pitcher:bulbous:low
 ## Known limitations
 
 - **Image assets are untested with real artwork**, and only pitchers have the image path. Leaves bend, so a raster or hand-drawn leaf needs a mesh warp (or a set of pre-bent variants); that is not built. Per-pitcher recolouring of image assets (customisation masks) is declared in the asset type but not implemented.
-- **Collision geometry is circles**, not exact silhouettes. It is good for composition scoring but approximate: across 12 seeds at 70 events (637 pitchers) the benchmark in `tests/composition.test.ts` counts 0 overlapping pitcher pairs, 4 pitchers partly behind nearer leaves and 30 deferred pitchers. Those counts come from the same circles the solver uses, so small visual overlaps (a lid tip over a neighbour's rim) still occur.
+- **Collision geometry is circles**, not exact silhouettes. It is good for composition scoring but approximate: across 12 seeds at 70 events (625 pitchers) the benchmark in `tests/composition.test.ts` counts 0 overlapping pitcher pairs, 2 pitchers partly behind nearer leaves and 42 deferred pitchers. Those counts come from the same circles the solver uses, so small visual overlaps (a lid tip over a neighbour's rim) still occur.
+- **Pitcher artwork is procedural vector art**, not painted. Families differ in silhouette, rim and lid, but individuals within a family differ only in proportions, colour, pattern and rim striping; there are no teeth, hairs or per-species lid appendages. The same seed grows a different plant than before this pass (algorithm 0.4.0), because pitcher proportions feed the solver.
 - **No camera parallax.** Depth affects order, scale, tint and shadows only.
 - **Stems do not sway.** Ambient motion covers leaves, tendrils and pitchers; "slow vine movement" is not implemented.
 - **Tendrils do not coil around supports.** Upper-pitcher tendrils can carry a free loop; nothing wraps the trellis, which acts only as a growth attractor.

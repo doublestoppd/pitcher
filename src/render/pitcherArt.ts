@@ -25,7 +25,16 @@ export interface PitcherStaticArt {
   backWall: string;
   rim: string;
   ribs: string;
+  /** Alternating wedges for a candy-striped peristome ('' when this pitcher's rim is plain). */
+  rimStripes: string;
+  /** Neck joining the back of the peristome to the lid hinge. */
+  neck: string;
   rimShine: string;
+  /** Fine longitudinal veins on the body. */
+  veins: string;
+  /** Crease where the swollen base meets the upper part ('' for funnels). */
+  hip: string;
+  interiorSpots: string;
   /** Pattern drawn as filled shapes. */
   patternFill: string;
   /** Pattern drawn as strokes (stripes). */
@@ -155,25 +164,59 @@ export function pitcherStaticArt(p: Pitcher, seed: number): PitcherStaticArt {
   };
 
   const inner = ellipsePoints(m.c, m.e, m.p, m.a, m.b, 0, Math.PI * 2, 28);
-  const outerPts: Vec[] = [];
-  for (let i = 0; i <= 40; i++) {
-    const th = (i / 40) * Math.PI * 2;
-    const wave = flared ? 1 + 0.05 * Math.sin(th * 7 + 1) : 1;
-    // the rim is seen widest at the sides and the near edge
+  const outerAt = (th: number): Vec => {
+    const wave = flared ? 1 + 0.045 * Math.sin(th * 6 + 1) : 1;
+    // the rim is seen widest at the sides and the near edge; a flared rim also droops outward
     const ra = m.a + m.rim * wave;
-    const rb = m.b + m.rim * (Math.sin(th) > 0 ? 0.95 : 0.6) * wave;
-    outerPts.push({
+    const near = Math.sin(th) > 0;
+    const rb = m.b + m.rim * (near ? (flared ? 1.15 : 0.95) : 0.6) * wave;
+    return {
       x: m.c.x + m.e.x * Math.cos(th) * ra + m.p.x * Math.sin(th) * rb,
       y: m.c.y + m.e.y * Math.cos(th) * ra + m.p.y * Math.sin(th) * rb,
-    });
-  }
+    };
+  };
+  const outerPts: Vec[] = [];
+  for (let i = 0; i <= 40; i++) outerPts.push(outerAt((i / 40) * Math.PI * 2));
   let ribs = '';
-  const ribCount = flared ? 46 : 34;
-  for (let i = 0; i < ribCount; i++) {
+  let rimStripes = '';
+  const ribCount = flared ? 48 : 36;
+  const look = rngFor(seed, p.id, 'rim');
+  const striped = flared || look.chance(0.5);
+  const ribIn: Vec[] = [];
+  const ribOut: Vec[] = [];
+  for (let i = 0; i <= ribCount; i++) {
     const th = (i / ribCount) * Math.PI * 2;
-    const a = { x: m.c.x + m.e.x * Math.cos(th) * m.a + m.p.x * Math.sin(th) * m.b, y: m.c.y + m.e.y * Math.cos(th) * m.a + m.p.y * Math.sin(th) * m.b };
-    const o = outerPts[Math.round((i / ribCount) * 40)];
-    ribs += `M${f3(a.x)} ${f3(a.y)}L${f3(o.x)} ${f3(o.y)}`;
+    ribIn.push({ x: m.c.x + m.e.x * Math.cos(th) * m.a + m.p.x * Math.sin(th) * m.b, y: m.c.y + m.e.y * Math.cos(th) * m.a + m.p.y * Math.sin(th) * m.b });
+    ribOut.push(outerAt(th));
+  }
+  for (let i = 0; i < ribCount; i++) {
+    ribs += `M${f3(ribIn[i].x)} ${f3(ribIn[i].y)}L${f3(ribOut[i].x)} ${f3(ribOut[i].y)}`;
+    if (striped && i % 3 === 0) {
+      rimStripes += `M${f3(ribIn[i].x)} ${f3(ribIn[i].y)}L${f3(ribOut[i].x)} ${f3(ribOut[i].y)}L${f3(ribOut[i + 1].x)} ${f3(ribOut[i + 1].y)}L${f3(ribIn[i + 1].x)} ${f3(ribIn[i + 1].y)}Z`;
+    }
+  }
+  const neck = smoothPath(
+    [outerAt(Math.PI * 0.84), { x: g.hinge.x - m.e.x * 0.014, y: g.hinge.y }, { x: g.hinge.x + m.e.x * 0.016, y: g.hinge.y }, outerAt(Math.PI * 1.2), { x: m.c.x - m.e.x * m.a, y: m.c.y - m.e.y * m.a }],
+    true,
+    f3,
+  );
+  let veins = '';
+  for (const f of [-0.74, -0.42, -0.12, 0.18, 0.48, 0.78]) veins += band(f + look.spread() * 0.06, 0.16, 0.95, 10);
+  const hipAt: Record<string, number> = { cylindrical: 0.47, bulbous: 0.66, hourglass: 0.56, flared: 0.62, funnel: 0 };
+  let hip = '';
+  if (hipAt[p.shape.family]) {
+    const s = hipAt[p.shape.family];
+    const c0 = bodyPoint(g, s, 0);
+    const c1 = bodyPoint(g, s, 1);
+    const ex = c1.x - c0.x;
+    const ey = c1.y - c0.y;
+    hip = smoothPath(ellipsePoints(c0, { x: ex, y: ey }, { x: -ey, y: ex }, 1, 0.16, 0.08, Math.PI - 0.08, 12), false, f3);
+  }
+  let interiorSpots = '';
+  for (let i = 0; i < 9; i++) {
+    const x = look.spread() * 0.72;
+    const y = -0.15 - look.next() * 0.6;
+    interiorSpots += blob({ x: m.c.x + m.e.x * m.a * x + m.p.x * m.b * y, y: m.c.y + m.e.y * m.a * x + m.p.y * m.b * y }, 0.006 + look.next() * 0.009, 5, () => look.next());
   }
   const shine = ellipsePoints(m.c, m.e, m.p, m.a + m.rim * 0.5, m.b + m.rim * 0.5, Math.PI * 0.55, Math.PI * 0.95, 8);
   const backWall = ellipsePoints({ x: m.c.x - m.p.x * m.b * 0.12, y: m.c.y - m.p.y * m.b * 0.12 }, m.e, m.p, m.a * 0.9, m.b * 0.8, Math.PI, Math.PI * 2, 14);
@@ -196,6 +239,11 @@ export function pitcherStaticArt(p: Pitcher, seed: number): PitcherStaticArt {
     backWall: smoothPath(backWall, false, f3) + 'Z',
     rim: smoothPath(outerPts.slice(0, -1), true, f3) + smoothPath(inner.slice(0, -1), true, f3),
     ribs,
+    rimStripes,
+    neck,
+    veins,
+    hip,
+    interiorSpots,
     rimShine: smoothPath(shine, false, f3),
     patternFill: pat.fill,
     patternStroke: pat.stroke,
@@ -212,34 +260,42 @@ export interface LidArt {
   path: string;
   keel: string;
   spur: string;
+  specks: string;
 }
 
 /** The lid depends on how far it has opened (0 = sealed over the mouth). */
-export function lidArt(p: Pitcher, open: number): LidArt {
+export function lidArt(p: Pitcher, open: number, seed: number): LidArt {
   const g = buildPitcherGeom(p.shape);
   const m = g.mouth;
   const angle = p.shape.lidOpenAngle * open;
   const dir = rotate(m.e, -angle);
   const q = { x: -dir.y, y: dir.x };
   const length = (m.a * 2 + m.rim) * p.shape.lidSize;
-  const minor = (m.b * 1.08 + m.rim * 0.4) * (1 - open) + length * 0.3 * open;
-  const c = { x: g.hinge.x + dir.x * length * 0.5, y: g.hinge.y + dir.y * length * 0.5 };
-  const pts: Vec[] = [];
-  for (let i = 0; i < 24; i++) {
-    const th = (i / 24) * Math.PI * 2;
-    // slightly ovate: broader toward the hinge
-    const k = 1 + 0.16 * Math.cos(th + Math.PI);
-    pts.push({
-      x: c.x + dir.x * Math.cos(th) * length * 0.5 + q.x * Math.sin(th) * minor * k,
-      y: c.y + dir.y * Math.cos(th) * length * 0.5 + q.y * Math.sin(th) * minor * k,
-    });
+  const minor = (m.b * 1.1 + m.rim * 0.4) * (1 - open) + length * 0.33 * open;
+  // ovate: broadest a third of the way from the hinge, with a slightly heart-shaped base
+  const width = (t: number): number => minor * (Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(t, 0.62))), 0.7) + 0.2 * (1 - t) * (1 - t) * Math.min(1, t * 14));
+  const at = (t: number, vv: number): Vec => {
+    const w = width(t) * vv;
+    return { x: g.hinge.x + dir.x * length * t + q.x * w, y: g.hinge.y + dir.y * length * t + q.y * w };
+  };
+  const upper: Vec[] = [];
+  const lower: Vec[] = [];
+  for (let i = 0; i <= 14; i++) {
+    upper.push(at(i / 14, 1));
+    if (i > 0 && i < 14) lower.push(at(i / 14, -1));
   }
-  const tip = { x: g.hinge.x + dir.x * length * 0.92, y: g.hinge.y + dir.y * length * 0.92 };
+  const r = rngFor(seed, p.id, 'lid');
+  let specks = '';
+  for (let i = 0; i < 14; i++) {
+    specks += blob(at(0.14 + r.next() * 0.74, r.spread() * 0.78), 0.005 + r.next() * 0.009, 5, () => r.next());
+  }
+  const tip = at(0.93, 0);
   const spurDir = rotate(m.e, Math.PI + 0.9);
   return {
-    path: smoothPath(pts, true, f3),
+    path: smoothPath(upper.concat(lower.reverse()), true, f3),
     keel: `M${f3(g.hinge.x)} ${f3(g.hinge.y)}L${f3(tip.x)} ${f3(tip.y)}`,
     spur: `M${f3(g.hinge.x)} ${f3(g.hinge.y)}l${f3(spurDir.x * 0.05)} ${f3(spurDir.y * 0.05)}`,
+    specks,
   };
 }
 
@@ -251,6 +307,8 @@ export interface PitcherPalette {
   rim: string;
   rimDark: string;
   lid: string;
+  /** Paler underside of the lid, seen once it has opened. */
+  lidUnder: string;
   interior: string;
   backWall: string;
   stroke: string;
@@ -271,6 +329,7 @@ export function pitcherPalette(a: PitcherAppearance, tendrilColor: string, youth
     rim: tone(a.rim),
     rimDark: darken(tone(a.rim), 0.4),
     lid: tone(a.lid),
+    lidUnder: lighten(tone(mix(a.lid, a.body, 0.35)), 0.28),
     interior: depthTint(mix(darken(a.body, 0.72), '#2a1818', 0.35), depth * 0.5),
     backWall: lighten(tone(a.body), 0.25),
     stroke: darken(body, 0.5),
