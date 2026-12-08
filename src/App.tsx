@@ -513,6 +513,7 @@ export function App() {
                 <Slider label="Light direction" min={-70} max={70} step={1} value={look.lightAngle} onChange={(v) => setLook((l) => ({ ...l, lightAngle: v }))} format={(v) => (v < -2 ? `${(-v).toFixed(0)}° left` : v > 2 ? `${v.toFixed(0)}° right` : 'overhead')} />
                 <Slider label="Shadows" min={0} max={2.5} step={0.05} value={look.shadow} onChange={(v) => setLook((l) => ({ ...l, shadow: v }))} />
                 <Slider label="Depth haze" min={0} max={2} step={0.05} value={look.haze} onChange={(v) => setLook((l) => ({ ...l, haze: v }))} />
+                <Slider label="Detail" min={0.3} max={1} step={0.05} value={look.detail} onChange={(v) => setLook((l) => ({ ...l, detail: v }))} format={(v) => (v >= 0.995 ? 'full' : v >= 0.6 ? `${v.toFixed(2)} · balanced` : `${v.toFixed(2)} · fast`)} />
                 <Slider label="Wind" min={0} max={3} step={0.05} value={look.wind} onChange={(v) => setLook((l) => ({ ...l, wind: v }))} />
                 <Note kind="info">Candidate overlays show the most recent growth event. Debug overlays are drawn at rest pose.</Note>
               </Section>

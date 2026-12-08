@@ -5,7 +5,7 @@ import { matToSvg, smoothstep } from '../engine/geometry';
 import { matureLeaf } from '../engine/leafShape';
 import { NO_SWAY, chainPose, leafDecline, pitcherDecline } from '../engine/pose';
 import type { SolveDebug } from '../engine/solver';
-import { plantBounds } from '../engine/spatial';
+import { getIndex, plantBounds } from '../engine/spatial';
 import { STEM_DURATION } from '../engine/types';
 import type { Leaf, Plant, Vec } from '../engine/types';
 import { Vignette, WorldBackdrop, wallStyle } from './Backdrop';
@@ -370,7 +370,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       // Sway of about half a pixel is invisible: skip the work when zoomed far out.
       // Large plants are re-posed on alternate frames (30 Hz is plenty for slow sway).
       const visible = cam.current.k * 1.4 > 0.6;
-      skip = !skip && Object.keys(plantRef.current.leaves).length > 90;
+      skip = !skip && (lookRef.current.detail < 0.95 || Object.keys(plantRef.current.leaves).length > 90);
       if (visible && !skip) pose(ms / 1000);
       frames++;
       if (ms - last >= 1000) {
@@ -402,7 +402,21 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       el: <VineView key={vine.id} look={look} plant={plant} vine={vine} nodeCount={vine.nodeIds.length} clock={growing ? clock : Math.round(clock * 8) / 8} selected={selectedId === vine.id} />,
     });
   }
-  const lodK = Math.pow(2, view.bucket / 3);
+  // A tendril that crosses another pitcher is drawn just in front of it, never half hidden behind it.
+  const tendrilLift = useMemo(() => {
+    const lift = new Map<string, number>();
+    const index = getIndex(plant);
+    for (const c of index.all) {
+      if (c.kind !== 'tendril') continue;
+      const own = plant.tendrils[c.owner]?.pitcherId;
+      index.query(c.x, c.y, c.r, (o) => {
+        if (o.kind !== 'pitcher' || o.owner === own || Math.hypot(c.x - o.x, c.y - o.y) > c.r + o.r) return;
+        if (o.depth + 0.004 > (lift.get(c.owner) ?? -Infinity)) lift.set(c.owner, o.depth + 0.004);
+      });
+    }
+    return lift;
+  }, [plant, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lodK = Math.pow(2, view.bucket / 3) * look.detail;
   const region = view.all ? null : view.region;
   let culled = 0;
   for (const leaf of Object.values(plant.leaves)) {
@@ -425,7 +439,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     items.push({ z: leaf.depth, el: <LeafView key={leaf.id} shadeId={`${uid}-ls`} look={look} lod={leafLod} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === leaf.id} /> });
     const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
     if (!t || t.bornAt > clock) continue;
-    items.push({ z: t.depth, el: <TendrilView key={t.id} look={look} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === t.id} /> });
+    items.push({ z: Math.max(t.depth, tendrilLift.get(t.id) ?? -Infinity), el: <TendrilView key={t.id} look={look} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === t.id} /> });
     const p = t.pitcherId ? plant.pitchers[t.pitcherId] : null;
     if (!p || pitcherGone >= 1) continue;
     items.push({

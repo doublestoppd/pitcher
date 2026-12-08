@@ -472,6 +472,12 @@ export const PotView = memo(function PotView({ plant, uid, scene, look = DEFAULT
           <rect x={-base * 0.9} y={s.groundY - 6} width={base * 1.8} height={7} rx={2} fill="#bfb7a3" stroke="#8d8573" strokeWidth={0.6} />
         </g>
       )}
+      <path d={body} fill={`url(#${uid}-pot)`} />
+      <g clipPath={`url(#${uid}-potc)`}>
+        <path d={`M${-half} ${h * 0.56}H${half}M${-half} ${h * 0.6}H${half}`} stroke="#5f4030" strokeOpacity={0.16} strokeWidth={0.8} />
+        <path d={body} fill={`url(#${uid}-potv)`} />
+      </g>
+      <path d={body} fill="none" stroke="#5f4030" strokeWidth={0.8} strokeLinejoin="round" />
       {!stand && (
         <g>
           {/* saucer */}
@@ -479,12 +485,6 @@ export const PotView = memo(function PotView({ plant, uid, scene, look = DEFAULT
           <path d={`M${-base - 13} ${h - 6}H${base + 13}`} stroke="#f0d2b8" strokeOpacity={0.45} strokeWidth={1.2} strokeLinecap="round" />
         </g>
       )}
-      <path d={body} fill={`url(#${uid}-pot)`} />
-      <g clipPath={`url(#${uid}-potc)`}>
-        <path d={`M${-half} ${h * 0.56}H${half}M${-half} ${h * 0.6}H${half}`} stroke="#5f4030" strokeOpacity={0.16} strokeWidth={0.8} />
-        <path d={body} fill={`url(#${uid}-potv)`} />
-      </g>
-      <path d={body} fill="none" stroke="#5f4030" strokeWidth={0.8} strokeLinejoin="round" />
       {/* soil and moss sit inside the rim */}
       <path d={`M${-half + 5} 2Q0 -11 ${half - 5} 2Z`} fill="#40372b" />
       {moss}

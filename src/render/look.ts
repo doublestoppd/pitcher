@@ -17,9 +17,11 @@ export interface Look {
   wind: number;
   /** Draw the lit wall, tabletop and out-of-focus greenery (false = plain paper, as on a botanical plate). */
   backdrop: boolean;
+  /** 0.3..1: below 1, organs switch to their simplified drawings sooner and sway updates at half rate (faster, plainer). */
+  detail: number;
 }
 
-export const DEFAULT_LOOK: Look = { lightAngle: -33, shadow: 1, haze: 1, wind: 1, backdrop: true };
+export const DEFAULT_LOOK: Look = { lightAngle: -33, shadow: 1, haze: 1, wind: 1, backdrop: true, detail: 1 };
 
 /** Unit direction the light travels (y down). */
 export function lightDir(look: Look): Vec {
