@@ -11,6 +11,10 @@ export interface LeafArt {
   near: string;
   far: string;
   midrib: string;
+  /** Flared base that clasps the stem ('' when no stem radius is given). */
+  clasp: string;
+  /** Crease where the clasp meets the stem. */
+  claspCrease: string;
   veins: string;
   sideVeins: string;
   sheen: string;
@@ -42,7 +46,7 @@ export function leafColors(genome: Genome, leaf: Leaf, age: number, look: Look =
   };
 }
 
-export function buildLeafArt(geom: LeafLocalGeom, leaf: Leaf, colors: LeafArt['colors'], tipHalfWidth = 0.3): LeafArt {
+export function buildLeafArt(geom: LeafLocalGeom, leaf: Leaf, colors: LeafArt['colors'], tipHalfWidth = 0.3, stemR = 0): LeafArt {
   const n = geom.mid.length;
   const outlinePts = geom.near.concat(geom.far.slice(0, n - 1).reverse());
   const outline = smoothPath(outlinePts, true, f1);
@@ -53,6 +57,43 @@ export function buildLeafArt(geom: LeafLocalGeom, leaf: Leaf, colors: LeafArt['c
   const ribBase = Math.max(tipHalfWidth, maxW * 0.08);
   const ribW = geom.us.map((u) => ribBase + (tipHalfWidth - ribBase) * Math.pow(u, 0.8));
   const midrib = ribbonPath(geom.mid, ribW, f1);
+
+  // Nepenthes leaves clasp the stem: the base swells into a rounded sheath that wraps the node
+  // and narrows smoothly into the midrib, instead of meeting the stem at a cut edge.
+  let clasp = '';
+  let claspCrease = '';
+  if (stemR > 0 && n > 4) {
+    const total = Math.hypot(geom.mid[n - 1].x - geom.mid[0].x, geom.mid[n - 1].y - geom.mid[0].y) || 1;
+    const R = Math.min(stemR * 1.06, total * 0.2);
+    const reach = Math.min(0.34, Math.max(0.1, (R * 6.5) / total));
+    const up: Vec[] = [];
+    const down: Vec[] = [];
+    // rounded back, wrapping a little way round the stem
+    const t0x = geom.mid[1].x - geom.mid[0].x;
+    const t0y = geom.mid[1].y - geom.mid[0].y;
+    const tl = Math.hypot(t0x, t0y) || 1;
+    const bx = -t0x / tl;
+    const by = -t0y / tl;
+    for (const deg of [80, 62, 44, 26, 10]) {
+      const a = (deg * Math.PI) / 180;
+      const c = { x: geom.mid[0].x + bx * R * Math.sin(a), y: geom.mid[0].y + by * R * Math.sin(a) };
+      up.push({ x: c.x + geom.nrm[0].x * R * Math.cos(a), y: c.y + geom.nrm[0].y * R * Math.cos(a) });
+      down.push({ x: c.x - geom.nrm[0].x * R * Math.cos(a), y: c.y - geom.nrm[0].y * R * Math.cos(a) });
+    }
+    for (let i = 0; i < n; i++) {
+      const u = geom.us[i];
+      // one point past the reach, at the midrib's own width, so the sheath runs out without a step
+      const k = Math.max(0, 1 - u / reach);
+      const w = ribW[i] + (R - ribW[i]) * k * k * (3 - 2 * k);
+      up.push({ x: geom.mid[i].x + geom.nrm[i].x * w, y: geom.mid[i].y + geom.nrm[i].y * w });
+      down.push({ x: geom.mid[i].x - geom.nrm[i].x * w, y: geom.mid[i].y - geom.nrm[i].y * w });
+      if (u > reach) break;
+    }
+    clasp = smoothPath(up.concat(down.reverse()), true, f1);
+    const cx = geom.mid[0].x;
+    const cy = geom.mid[0].y;
+    claspCrease = `M${f1(cx + geom.nrm[0].x * R * 0.8 + bx * R * 0.2)} ${f1(cy + geom.nrm[0].y * R * 0.8 + by * R * 0.2)}Q${f1(cx - bx * R * 0.55)} ${f1(cy - by * R * 0.55)} ${f1(cx - geom.nrm[0].x * R * 0.8 + bx * R * 0.2)} ${f1(cy - geom.nrm[0].y * R * 0.8 + by * R * 0.2)}`;
+  }
 
   // Nepenthes venation: a few longitudinal veins running parallel to the margin...
   const along = (frac: number, face: number, sign: number): Vec[] => {
@@ -85,6 +126,8 @@ export function buildLeafArt(geom: LeafLocalGeom, leaf: Leaf, colors: LeafArt['c
     near,
     far,
     midrib,
+    clasp,
+    claspCrease,
     veins,
     sideVeins,
     sheen: sheenPts.length > 2 ? smoothPath(sheenPts, false, f1) : '',

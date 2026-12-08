@@ -51,7 +51,12 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
   const clock = clockKey === SETTLED ? leaf.bornAt + SETTLED_AGE : clockKey;
   const c = chainPose(plant, leaf, clock);
   const colors = leafColors(plant.genome, leaf, clock - leaf.bornAt, look, c.leafDecline);
-  const art = buildLeafArt(c.leafGeom, leaf, colors, c.tendrilWidths ? c.tendrilWidths[0] : 0.3);
+  const vine = plant.vines[leaf.vineId];
+  const node = plant.nodes[leaf.nodeId];
+  const stemR = vine && node ? stemRadius(plant, vine, node.bornAt, clock) : 0;
+  const art = buildLeafArt(c.leafGeom, leaf, colors, c.tendrilWidths ? c.tendrilWidths[0] : 0.3, stemR);
+  // the sheath is stem-coloured where it wraps the node and runs into the midrib colour
+  const claspFill = mix(depthTint(plant.genome.stemColor, leaf.depth, look.haze), colors.midrib, 0.72);
   const ld = lightDir(look);
   const reach = (4.1 + 2.2 * leaf.depth) * Math.min(1.6, 0.4 + look.shadow * 0.6);
   const off = rotate({ x: ld.x * reach, y: ld.y * reach }, -c.leafRot);
@@ -70,6 +75,7 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
         )}
         {(lod === 1 || selected) && <path d={art.outline} fill="none" stroke={selected ? ACCENT : colors.stroke} strokeOpacity={selected ? 1 : 0.6} strokeWidth={selected ? 1.4 : sw} />}
         <path d={art.midrib} fill={colors.midrib} />
+        {art.clasp && <path d={art.clasp} fill={claspFill} />}
       </g>
     );
   }
@@ -86,6 +92,13 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
       <path d={art.sideVeins} fill="none" stroke={colors.sheen} strokeOpacity={0.2} strokeWidth={0.35} />
       <path d={art.outline} fill="none" stroke={selected ? ACCENT : colors.stroke} strokeOpacity={selected ? 1 : 0.7} strokeWidth={selected ? 1.4 : sw} strokeLinejoin="round" />
       <path d={art.midrib} fill={colors.midrib} stroke={colors.stroke} strokeOpacity={0.3} strokeWidth={0.35} />
+      {art.clasp && (
+        <>
+          <path d={art.clasp} fill={claspFill} stroke={darken(claspFill, 0.4)} strokeOpacity={0.4} strokeWidth={0.35} strokeLinejoin="round" />
+          <path d={art.claspCrease} fill="none" stroke={darken(claspFill, 0.5)} strokeOpacity={0.3} strokeWidth={0.6} strokeLinecap="round" />
+          <path d={art.claspCrease} fill="none" stroke={lighten(claspFill, 0.5)} strokeOpacity={0.3} strokeWidth={0.5} strokeLinecap="round" transform="translate(0.7 0)" />
+        </>
+      )}
     </g>
   );
 });
@@ -348,7 +361,20 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected, l
     for (let i = 0; i <= STEPS; i++) {
       const t = i / STEPS;
       pts.push(cubic(seg.p0, seg.c1, seg.c2, seg.p3, t));
-      w.push(rPrev + (r - rPrev) * t);
+      // a side shoot swells where it leaves its parent, like a branch collar
+      const k = si === 0 && vine.kind === 'lateral' ? Math.max(0, 1 - t / 0.45) : 0;
+      w.push((rPrev + (r - rPrev) * t) * (1 + 0.5 * k * k));
+    }
+    if (si === 0) {
+      // every vine starts with a rounded heel rather than a cut edge
+      const dx = pts[0].x - pts[1].x;
+      const dy = pts[0].y - pts[1].y;
+      const dl = Math.hypot(dx, dy) || 1;
+      const w0 = w[0];
+      const p0 = pts[0];
+      const heel = [80, 60, 40, 20].map((deg) => (deg * Math.PI) / 180);
+      pts.unshift(...heel.map((h) => ({ x: p0.x + (dx / dl) * w0 * Math.sin(h), y: p0.y + (dy / dl) * w0 * Math.sin(h) })));
+      w.unshift(...heel.map((h) => w0 * Math.cos(h)));
     }
     const outline = ribbonOutline(pts, w);
     const a = outline.slice(0, pts.length);
