@@ -27,6 +27,8 @@ interface NodeBend {
   /** Turn per unit of wind. */
   flex: number;
   index: number;
+  /** Slow searching sweep of a growing tip (radians), independent of the wind. */
+  sweep: number;
 }
 
 interface VineBend {
@@ -92,7 +94,10 @@ function build(plant: Plant, clock: number): VineBend[] {
       sagTotal += sag;
       // wind pushes sideways: most on upright (or hanging) stems, nothing on level ones
       const flex = (0.0026 * (len / 40) * (-dy / len) * Math.pow(3 / Math.max(1, r), 2)) / held;
-      nodes.push({ id, sx: px, sy: py, sag, flex: Math.max(-0.012, Math.min(0.012, flex)), index });
+      // the last few internodes of a growing shoot circle slowly, the way a climber feels for a hold
+      const fromTip = vine.nodeIds.length - 1 - index;
+      const sweep = vine.active && fromTip < 3 && held === 1 && vine.nodeIds.length > 4 ? 0.022 * (3 - fromTip) / 3 : 0;
+      nodes.push({ id, sx: px, sy: py, sag, flex: Math.max(-0.012, Math.min(0.012, flex)), index, sweep });
       px = n.pos.x;
       py = n.pos.y;
     });
@@ -132,7 +137,7 @@ export function bendMatrices(plant: Plant, clock: number, t: number | null, wind
       }
       // a travelling wave, so the motion runs up the vine instead of the whole thing nodding at once
       const osc = k === 0 ? 0 : Math.sin(t! * 0.47 + v.phase - n.index * 0.13) * 0.65 + Math.sin(t! * 0.83 + v.phase * 1.9 - n.index * 0.21) * 0.35;
-      theta += n.sag + n.flex * k * osc;
+      theta += n.sag + n.flex * k * osc + (t === null || n.sweep === 0 ? 0 : n.sweep * Math.sin(t * 0.33 + v.phase * 2.3));
       const c = Math.cos(theta);
       const s = Math.sin(theta);
       const m: Mat = [c, s, -s, c, jx - (c * n.sx - s * n.sy), jy - (s * n.sx + c * n.sy)];

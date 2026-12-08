@@ -63,6 +63,7 @@ function upgradeToV3(p: Plant): void {
 /** Version 3 -> 4: pitcher ornaments and the mutation gene. Existing pitchers keep their look: no ornaments, and no mutation unless asked for. */
 function upgradeToV4(p: Plant): void {
   if (typeof p.genome.mutation !== 'number') p.genome.mutation = 0;
+  if (!p.flowers) p.flowers = {};
   if (!p.genome.ornaments) p.genome.ornaments = { teeth: 0, fangs: 0, hairs: 0, rimWave: 0, neck: 0, lidShape: 'ovate' };
   for (const q of Object.values(p.pitchers)) {
     const s = q.shape;

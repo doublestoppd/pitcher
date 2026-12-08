@@ -6,7 +6,7 @@ import { PITCHER_FAMILIES } from './pitcherShape';
 import { stemRadius, vineTip } from './pose';
 import type { StemSegment } from './pose';
 import { Rng, rngFor } from './rng';
-import { getIndex, leafCircles, pitcherCircles, stemCircles, tendrilCircles } from './spatial';
+import { getIndex, invalidateIndex, leafCircles, pitcherCircles, stemCircles, tendrilCircles } from './spatial';
 import type { Circle, SpatialIndex } from './spatial';
 import { nearestSupport } from './supports';
 import { LEAF_LIFESPAN, PITCHER_DELAY, PITCHER_LIFESPAN } from './types';
@@ -77,6 +77,13 @@ const now = (): number => (typeof performance !== 'undefined' ? performance.now(
 /* ---------------------------------------------------------------- habits */
 
 const UP = -Math.PI / 2;
+/** How far away a growing tip notices a support and starts to lean toward it. */
+const SEEK_REACH = 240;
+/** Nodes either side of the lower-to-upper change that bear intermediate pitchers. */
+const TRANSITION_SPAN = 2;
+/** Light direction used when the scene does not say (matches the renderer's default). */
+export const DEFAULT_LIGHT = -33;
+export const lightAngleOf = (scene: Plant['scene']): number => scene.light ?? DEFAULT_LIGHT;
 
 /**
  * What a growth habit means mechanically. `support` is how many nodes of stem
@@ -116,7 +123,8 @@ export function targetHeading(plant: Plant, vine: Vine, pos: Vec, ontogeny: numb
   const g = plant.genome;
   const e = Math.max(0, ontogeny - g.juvenileNodes);
   const side = vine.side;
-  let target = UP + g.growthLean;
+  // stems lean a little toward the light
+  let target = UP + g.growthLean + 0.1 * Math.sin((lightAngleOf(plant.scene) * Math.PI) / 180);
   switch (g.habit) {
     case 'upright':
       target += side * 0.06;
@@ -136,6 +144,7 @@ export function targetHeading(plant: Plant, vine: Vine, pos: Vec, ontogeny: numb
   if (vine.kind !== 'main' && g.habit !== 'trailing' && g.habit !== 'arching') target += side * 0.28;
   const hit = e > 0 && plant.scene.supports.length ? nearestSupport(plant.scene, pos) : null;
   let supported = false;
+  let seeking = 0;
   if (hit) {
     // follow the rail in whichever direction suits the way the vine is already going (with a bias upward)
     const pref = { x: Math.cos(heading) * 0.6, y: Math.sin(heading) * 0.6 - 0.5 };
@@ -150,13 +159,24 @@ export function targetHeading(plant: Plant, vine: Vine, pos: Vec, ontogeny: numb
       supported = true;
     }
   }
+  if (!supported && e > 0 && plant.scene.supports.length) {
+    // A tip out of reach of a support but within sight of one sweeps toward it (climbers most of all).
+    const far = nearestSupport(plant.scene, pos, SEEK_REACH);
+    if (far && far.point.y < -20) {
+      const up = far.tangent.y <= 0 ? 1 : -1;
+      const aim = Math.atan2(far.point.y + far.tangent.y * up * 40 - pos.y, far.point.x + far.tangent.x * up * 40 - pos.x);
+      const pull = smoothstep(SEEK_REACH, 85, far.dist) * (g.habit === 'climbing' ? 0.7 : 0.35);
+      target = wrapAngle(target + angleDiff(aim, target) * pull);
+      seeking = pull;
+    }
+  }
   if (!supported) {
     // an unsupported vine bends over under its own weight once it outgrows its stiffness
     const traits = HABIT_TRAITS[g.habit];
     const own = vine.kind === 'main' ? e : vine.nodeIds.length;
     const free = plant.scene.supports.length ? Math.min(own, freeRun(plant, vine)) : own;
     const stiff = traits.support * Math.sqrt(vine.thicknessScale);
-    target += side * smoothstep(stiff, stiff + 16, free) * traits.sag;
+    target += side * smoothstep(stiff, stiff + 16, free) * traits.sag * (1 - seeking);
   }
   // keep clear of the ground: level out instead of diving into it
   const clearance = plant.scene.groundY - pos.y;
@@ -186,11 +206,28 @@ function pitcherIdentity(plant: Plant, pitcherId: string, ontogeny: number): Pit
   const mu = clamp(g.mutation ?? 0);
   const m = rngFor(plant.seed, pitcherId, 'mutation');
   const hit = (weight = 1): boolean => mu > 0 && m.chance(mu * weight);
-  const morph = ontogeny >= g.upperTransition ? 'upper' : 'lower';
-  let family = morph === 'lower' ? g.lowerFamily : g.upperFamily;
+  // Around the change from lower to upper pitchers a few intermediates appear, mixing both forms.
+  const zone = ontogeny - g.upperTransition;
+  const mixing = zone >= -TRANSITION_SPAN && zone < TRANSITION_SPAN;
+  const x = rngFor(plant.seed, pitcherId, 'transition');
+  const upperness = mixing ? clamp((zone + TRANSITION_SPAN + 0.5) / (TRANSITION_SPAN * 2)) : zone >= 0 ? 1 : 0;
+  const morph = (mixing ? x.chance(upperness) : zone >= 0) ? 'upper' : 'lower';
+  let family = (mixing ? x.chance(upperness) : morph === 'upper') ? g.upperFamily : g.lowerFamily;
   if (hit(0.85)) family = m.pick(FAMILIES);
   const fam = PITCHER_FAMILIES[family];
   let base = morph === 'lower' ? g.lowerPitcher : g.upperPitcher;
+  if (mixing) {
+    const lo = g.lowerPitcher;
+    const up = g.upperPitcher;
+    base = {
+      body: mix(lo.body, up.body, upperness),
+      secondary: mix(lo.secondary, up.secondary, upperness),
+      rim: mix(lo.rim, up.rim, upperness),
+      lid: mix(lo.lid, up.lid, upperness),
+      pattern: base.pattern,
+      patternDensity: lerp(lo.patternDensity, up.patternDensity, upperness),
+    };
+  }
   if (hit()) {
     // a sport: anything from a tinted version of the plant's own colours to an unrelated scheme
     const other = randomAppearance(m);
@@ -224,12 +261,13 @@ function pitcherIdentity(plant: Plant, pitcherId: string, ontogeny: number): Pit
     bellyShift: clamp(0.05 * wild * r.spread(), -0.16, 0.16),
     mouthTilt: fam.mouthTilt * (1 + 0.2 * r.spread()),
     mouthOpen: fam.mouthOpen * (1 + 0.12 * r.spread()),
-    hookAngle: (morph === 'lower' ? 1.3 : 1.55) + r.next() * 0.45,
+    hookAngle: (mixing ? lerp(1.3, 1.55, upperness) : morph === 'lower' ? 1.3 : 1.55) + r.next() * 0.45,
     hookLength: fam.hookLength * (1 + 0.15 * r.spread()),
     rimWidth: fam.rimWidth * clamp(1 + 0.22 * r.spread() + (hit(0.6) ? m.range(-0.3, 1.1) : 0), 0.5, 2.4),
     lidSize: fam.lidSize * clamp(1 + 0.08 * wild * r.spread(), 0.6, 1.35),
     lidOpenAngle: r.range(0.6, 1.0),
-    wingWidth: morph === 'lower' ? r.range(0.022, 0.042) * (hit(0.5) ? m.range(0.3, 2) : 1) : 0,
+    // wings shrink through the transition; an intermediate upper pitcher may keep a trace of them
+    wingWidth: (morph === 'lower' ? r.range(0.022, 0.042) * (hit(0.5) ? m.range(0.3, 2) : 1) : mixing ? 0.03 : 0) * (mixing ? 1 - upperness * 0.8 : 1),
     teeth: orn.teeth,
     fangs: orn.fangs,
     hairs: orn.hairs,
@@ -341,6 +379,9 @@ function buildNodeAndLeaf(ctx: Ctx, r: Rng, nominal: boolean): Built {
   // rosette leaves spread wider than those on a climbing stem
   const divergence = clamp(g.leafAngle * (0.5 + 0.5 * lateral) * (1 + 0.22 * dDiv) * lerp(1.2, 1, maturity), 0.5, 1.8);
   let angle = wrapAngle(heading + side * divergence);
+  // leaves turn toward the light: those on the lit side reach for it, those on the far side lift round to it
+  const lightFrom = (lightAngleOf(plant.scene) * Math.PI) / 180 - Math.PI / 2;
+  angle = wrapAngle(angle + 0.17 * Math.sin(angleDiff(lightFrom, angle)) * lerp(0.5, 1, maturity));
   // Leaves pointing at the viewer are seen end-on: short, broad and hanging.
   // Leaves pointing away are seen from behind, lying closer to the stem.
   const endOn = 1 - lateral;
@@ -465,11 +506,11 @@ function buildTendrilAndPitcher(ctx: Ctx, leaf: Leaf, r: Rng, tweak: PitcherTwea
  * Nepenthes climb with their tendrils, not by twining stems: a tendril with no
  * pitcher that can reach a support rail curls round it instead of dangling.
  */
-function gripSupport(ctx: Ctx, leaf: Leaf, tendril: Tendril): void {
+function gripSupport(plant: Plant, leaf: Leaf, tendril: Tendril): boolean {
   const tip = matureLeaf(leaf).tip;
-  const reach = ctx.plant.genome.tendrilLength * leaf.length * 1.15;
-  const hit = nearestSupport(ctx.plant.scene, tip, reach);
-  if (!hit || hit.dist < 6 || hit.point.y > -12) return;
+  const reach = plant.genome.tendrilLength * leaf.length * 1.15;
+  const hit = nearestSupport(plant.scene, tip, reach);
+  if (!hit || hit.dist < 6 || hit.point.y > -12) return false;
   tendril.restOffset = { x: hit.point.x - tip.x, y: hit.point.y - tip.y };
   // arrive along the rail, heading upward, as if already winding round it
   const up = hit.tangent.y <= 0 ? 1 : -1;
@@ -477,11 +518,42 @@ function gripSupport(ctx: Ctx, leaf: Leaf, tendril: Tendril): void {
   tendril.coil = null;
   tendril.sag = Math.min(tendril.sag, 0.08);
   tendril.grip = { x: hit.point.x, y: hit.point.y };
+  return true;
+}
+
+/**
+ * Supports have been moved, added or removed: every pitcherless tendril is
+ * looked at again. One whose rail has gone lets go and hangs free (or takes
+ * hold of another rail in reach); a free one takes hold of a rail that has come
+ * within reach. Only tendrils change; leaves, stems and pitchers stay put.
+ * Returns how many tendrils changed.
+ */
+export function refreshGrips(plant: Plant): number {
+  let changed = 0;
+  for (const t of Object.values(plant.tendrils)) {
+    // only tendrils that never carried a pitcher (a spent pitcher's tendril keeps its shape)
+    if (t.pitcherId || t.widthEnd > 0.3) continue;
+    const leaf = plant.leaves[t.leafId];
+    if (!leaf) continue;
+    if (t.grip && nearestSupport(plant.scene, t.grip, 1.5)) continue;
+    const had = t.grip;
+    const free = bareTendril(plant, leaf, t.bornAt);
+    const took = gripSupport(plant, leaf, free);
+    if (!had && !took) continue;
+    plant.tendrils[t.id] = free;
+    changed++;
+  }
+  if (changed) invalidateIndex(plant);
+  return changed;
 }
 
 function buildBareTendril(ctx: Ctx, leaf: Leaf): Tendril {
-  const g = ctx.plant.genome;
-  const r = rngFor(ctx.plant.seed, leaf.id, 'bare-tendril');
+  return bareTendril(ctx.plant, leaf, ctx.plant.clock + 0.3);
+}
+
+function bareTendril(plant: Plant, leaf: Leaf, bornAt: number): Tendril {
+  const g = plant.genome;
+  const r = rngFor(plant.seed, leaf.id, 'bare-tendril');
   const tl = g.tendrilLength * leaf.length * r.range(0.3, 0.5);
   const dir = Math.cos(leaf.angle) >= 0 ? 1 : -1;
   return {
@@ -497,7 +569,7 @@ function buildBareTendril(ctx: Ctx, leaf: Leaf): Tendril {
     freeEndAngle: Math.PI / 2 - dir * r.range(0.2, 0.9),
     widthBase: clamp(leaf.width * 0.016, 0.5, 1.05),
     widthEnd: 0.3,
-    bornAt: ctx.plant.clock + 0.3,
+    bornAt,
     extension: 0,
   };
 }
@@ -842,7 +914,7 @@ export function solveExtension(plant: Plant, vine: Vine, solver: SolverConfig): 
   let tCs = best.tCs;
   if (!tendril && ontogeny >= 1) {
     tendril = buildBareTendril(ctx, leaf);
-    gripSupport(ctx, leaf, tendril);
+    gripSupport(ctx.plant, leaf, tendril);
     tCs = tendrilCircles(tendril, leaf, null);
   }
   leaf.tendrilId = tendril ? tendril.id : null;

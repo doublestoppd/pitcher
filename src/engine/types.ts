@@ -8,7 +8,7 @@
  */
 
 export const DATA_FORMAT_VERSION = 4;
-export const GROWTH_ALGORITHM_VERSION = '0.8.0';
+export const GROWTH_ALGORITHM_VERSION = '0.9.0';
 
 export interface Vec {
   x: number;
@@ -282,7 +282,7 @@ export interface Pitcher {
   stage: PitcherStage;
 }
 
-export type GrowthEventType = 'extend' | 'branch' | 'basal' | 'develop' | 'prune' | 'support' | 'shed';
+export type GrowthEventType = 'extend' | 'branch' | 'basal' | 'develop' | 'prune' | 'support' | 'shed' | 'flower';
 
 export interface GrowthEvent {
   index: number;
@@ -309,6 +309,8 @@ export interface SceneConfig {
   groundY: number;
   /** Supports the player has placed. Only future growth responds to them. */
   supports: Support[];
+  /** Where the light comes from, in degrees from vertical (negative = from the left). New growth leans toward it. Absent = the default light. */
+  light?: number;
 }
 
 export type SupportKind = 'stake' | 'trellis' | 'arch';
@@ -339,6 +341,8 @@ export interface Plant {
   leaves: Record<string, Leaf>;
   tendrils: Record<string, Tendril>;
   pitchers: Record<string, Pitcher>;
+  /** Flower spikes, keyed by id. */
+  flowers: Record<string, Flower>;
   history: GrowthEvent[];
   eventCounter: number;
   /** Number of growth events so far. Seeds the random streams, so bookkeeping entries in the log cannot change how the plant grows. */
@@ -352,6 +356,30 @@ export interface Plant {
   regrowVineId: string | null;
   /** Clock value at which the next time-driven growth event is due. */
   nextGrowthAt: number;
+}
+
+/**
+ * A flower spike (raceme). It rises from a node near a vine's tip, lengthens,
+ * opens its flowers from the bottom up, then browns and is shed.
+ */
+export interface Flower {
+  id: string;
+  nodeId: string;
+  vineId: string;
+  /** World angle the spike leaves the stem at; it curves upward from there. */
+  angle: number;
+  /** Full length of the spike. */
+  length: number;
+  /** Signed sideways curve (fraction of length). */
+  curve: number;
+  /** Number of flowers on the upper part. */
+  count: number;
+  /** Male spikes carry yellow anther heads, female ones green ovaries. */
+  sex: 'male' | 'female';
+  color: string;
+  depth: number;
+  bornAt: number;
+  lifespan: number;
 }
 
 /* ------------------------------------------------------------------ assets */

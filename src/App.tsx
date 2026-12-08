@@ -66,6 +66,11 @@ export function App() {
   const sceneRef = useRef<SceneHandle>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  // the plant grows toward the light the scene is lit by
+  useEffect(() => {
+    plant.scene.light = look.lightAngle;
+  }, [plant, look.lightAngle]);
+
   const touch = useCallback(() => {
     setVersion((v) => v + 1);
     setClock(plantRef.current.clock);

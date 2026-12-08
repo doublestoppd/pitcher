@@ -41,6 +41,12 @@ export interface Sway {
   leafRot: number;
   pitcherDx: number;
   pitcherRot: number;
+  /** Vertical part of the pitcher's swing (the frame it is drawn in may itself be turned). */
+  pitcherDy?: number;
+  /** Turns the tendril's rest offset, so a pitcher keeps hanging straight down when its stem leans. */
+  hangRot?: number;
+  /** Fixed end for a pitcherless tendril (one that holds a support), in the frame it is drawn in. */
+  tendrilEnd?: Vec;
 }
 
 export const NO_SWAY: Sway = { leafRot: 0, pitcherDx: 0, pitcherRot: 0 };
@@ -180,7 +186,7 @@ export function chainPose(plant: Plant, leaf: Leaf, clock: number, sway: Sway = 
   const pitcher = tendril.pitcherId ? plant.pitchers[tendril.pitcherId] : null;
   if (!pitcher) {
     const ext = tendrilExtAt(tendril, clock) * leafScale;
-    const end = { x: tip.x + tendril.restOffset.x * ext + sway.pitcherDx * 0.5, y: tip.y + tendril.restOffset.y * ext };
+    const end = sway.tendrilEnd ?? { x: tip.x + tendril.restOffset.x * ext + sway.pitcherDx * 0.5, y: tip.y + tendril.restOffset.y * ext };
     out.tendrilPts = tendrilPoints(tendril, tip, tipAngle, end, fromAngle(tendril.freeEndAngle));
     out.tendrilWidths = tendrilHalfWidths(tendril, tendril.widthEnd).map((w) => w * lerp(0.5, 1, leafScale));
     return out;
@@ -196,9 +202,16 @@ export function chainPose(plant: Plant, leaf: Leaf, clock: number, sway: Sway = 
     dev.lid *= 1 - 0.9 * wither; // the lid collapses over the mouth
   }
   const ext = dev.extension * lerp(0.3, 1, leafScale);
+  let ox = tendril.restOffset.x * ext;
+  let oy = tendril.restOffset.y * ext;
+  if (sway.hangRot) {
+    const hc = Math.cos(sway.hangRot);
+    const hs = Math.sin(sway.hangRot);
+    [ox, oy] = [ox * hc - oy * hs, ox * hs + oy * hc];
+  }
   const attach = {
-    x: tip.x + tendril.restOffset.x * ext + sway.pitcherDx,
-    y: tip.y + tendril.restOffset.y * ext,
+    x: tip.x + ox + sway.pitcherDx,
+    y: tip.y + oy + (sway.pitcherDy ?? 0),
   };
   const tilt = pitcher.tilt + sway.pitcherRot;
   const pg = buildPitcherGeom(pitcher.shape);

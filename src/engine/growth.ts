@@ -4,7 +4,7 @@ import { leafStageOf } from './leafShape';
 import { pitcherStageOf } from './pitcherShape';
 import { leafDecline, leafGrowthAt, pitcherDecline, pitcherDevAt, tendrilExtAt, vineSegments } from './pose';
 import { rngFor } from './rng';
-import { HABIT_TRAITS, solveExtension } from './solver';
+import { HABIT_TRAITS, refreshGrips, solveExtension } from './solver';
 import type { SolveDebug } from './solver';
 import { getIndex, invalidateIndex, stemCircles } from './spatial';
 import { DATA_FORMAT_VERSION, GROWTH_ALGORITHM_VERSION } from './types';
@@ -70,6 +70,7 @@ export function createPlant(seed: number, genomePatch?: Partial<Genome>, solver?
     leaves: {},
     tendrils: {},
     pitchers: {},
+    flowers: {},
     history: [],
     eventCounter: 0,
     growthCounter: 0,
@@ -314,9 +315,46 @@ export function growStep(plant: Plant, solver: SolverConfig): SolveDebug | null 
     }
   }
   const debug = extendVine(plant, vine, solver);
+  maybeFlower(plant, vine);
   plant.growthCounter++;
   refreshDevelopment(plant);
   return debug;
+}
+
+/** Plastochrons a flower spike lasts, from first showing to falling. */
+export const FLOWER_LIFESPAN = 24;
+
+/**
+ * A mature climbing stem now and then sends up a flower spike beside its
+ * newest node. One spike per vine at a time, and never from the rosette.
+ */
+function maybeFlower(plant: Plant, vine: Vine): void {
+  const g = plant.genome;
+  const node = plant.nodes[vine.nodeIds[vine.nodeIds.length - 1]];
+  if (!node || node.ontogeny < g.upperTransition + 2 || vine.nodeIds.length < 6) return;
+  const r = rngFor(plant.seed, 'flower', plant.growthCounter);
+  if (!r.chance(0.09)) return;
+  for (const f of Object.values(plant.flowers)) if (f.vineId === vine.id) return;
+  const leaf = node.leafId ? plant.leaves[node.leafId] : null;
+  // the spike stands on the side away from the leaf and rises steeply
+  const side = leaf ? (Math.sin(leaf.angle - node.heading) >= 0 ? -1 : 1) : r.chance(0.5) ? 1 : -1;
+  const id = `${node.id}.flower`;
+  const sex = rngFor(plant.seed, 'flower-sex', 0).chance(0.5) ? 'male' : 'female'; // a Nepenthes plant is one sex for life
+  plant.flowers[id] = {
+    id,
+    nodeId: node.id,
+    vineId: vine.id,
+    angle: UP + side * r.range(0.25, 0.6),
+    length: g.leafLength * r.range(0.95, 1.45),
+    curve: -side * r.range(0.04, 0.16),
+    count: Math.round(r.range(16, 30)),
+    sex,
+    color: sex === 'male' ? r.pick(['#b4513f', '#a8433a', '#c07a3e']) : r.pick(['#93a552', '#a9a04e', '#7f9a58']),
+    depth: clamp(vine.depth + 0.03, -1, 1),
+    bornAt: plant.clock + 0.5,
+    lifespan: FLOWER_LIFESPAN * r.range(0.85, 1.2),
+  };
+  record(plant, { type: 'flower', vineId: vine.id, nodeId: node.id });
 }
 
 /** Manually triggered growth: one event per plastochron. Stops early if the plant is full grown. */
@@ -372,6 +410,9 @@ export function shedDead(plant: Plant): { leaves: number; pitchers: number; vine
     delete plant.pitchers[p.id];
     out.pitchers++;
   }
+  for (const f of Object.values(plant.flowers ?? {})) {
+    if (c - f.bornAt >= f.lifespan || !plant.nodes[f.nodeId]) delete plant.flowers[f.id];
+  }
   // die-back: a finished side shoot with no leaves and no shoots of its own is dropped whole
   let again = true;
   while (again) {
@@ -388,6 +429,7 @@ export function shedDead(plant: Plant): { leaves: number; pitchers: number; vine
     }
     if (again) plant.vineOrder = plant.vineOrder.filter((id) => plant.vines[id]);
   }
+  for (const f of Object.values(plant.flowers ?? {})) if (!plant.nodes[f.nodeId]) delete plant.flowers[f.id];
   if (out.leaves || out.pitchers || out.vines) {
     invalidateIndex(plant);
     record(plant, { type: 'shed', removed: { vines: out.vines, leaves: out.leaves, pitchers: out.pitchers } });
@@ -473,7 +515,9 @@ export function pruneVine(plant: Plant, vineId: string, keep: number): PruneImpa
     vine.active = false;
     vine.pruned = true;
   }
-  plant.pendingShoots += 1;
+  for (const f of Object.values(plant.flowers ?? {})) if (!plant.nodes[f.nodeId]) delete plant.flowers[f.id];
+  // a light trim wakes one bud; a hard cut wakes two (room permitting)
+  plant.pendingShoots += impact.nodeIds.length >= 6 ? 2 : 1;
   plant.regrowVineId = keep > 0 ? vineId : null;
   invalidateIndex(plant);
   record(plant, { type: 'prune', vineId, kept: keep, removed: { vines: impact.vineIds.length, leaves: impact.leaves, pitchers: impact.pitchers } });
@@ -489,16 +533,19 @@ export function addSupport(plant: Plant, kind: SupportKind, x: number): Support 
   const n = plant.scene.supports.reduce((m, s) => Math.max(m, parseInt(s.id.slice(1), 10) + 1), 0);
   const support: Support = { id: `s${n}`, kind, x, height: kind === 'stake' ? tall : Math.round(tall * 0.6), width: kind === 'stake' ? 0 : kind === 'arch' ? 420 : 260 };
   plant.scene = { ...plant.scene, supports: [...plant.scene.supports, support] };
+  refreshGrips(plant);
   record(plant, { type: 'support', note: `add ${kind} ${support.id}` });
   return support;
 }
 
 export function updateSupport(plant: Plant, id: string, patch: Partial<Pick<Support, 'x' | 'height' | 'width'>>): void {
   plant.scene = { ...plant.scene, supports: plant.scene.supports.map((s) => (s.id === id ? { ...s, ...patch } : s)) };
+  refreshGrips(plant);
 }
 
 export function removeSupport(plant: Plant, id: string): void {
   plant.scene = { ...plant.scene, supports: plant.scene.supports.filter((s) => s.id !== id) };
+  refreshGrips(plant);
   record(plant, { type: 'support', note: `remove ${id}` });
 }
 

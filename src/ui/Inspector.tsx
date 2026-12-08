@@ -81,6 +81,24 @@ export function Inspector({ plant, selectedId, kind, onChange, onFocus }: Props)
           ['Handles', `${t.h0.toFixed(2)} / ${t.h1.toFixed(2)}, sag ${t.sag.toFixed(2)}`],
           ['Coil', t.coil ? `r ${n1(t.coil.radius)} @ ${t.coil.t.toFixed(2)}` : 'none'],
           ['Pitcher', t.pitcherId ?? 'none (deferred or sterile)'],
+          ['Holds a support', t.grip ? `yes, at ${xy(t.grip)}` : 'no'],
+        ]}
+      />
+    );
+  }
+  if (kind === 'flower' && plant.flowers[selectedId]) {
+    const f = plant.flowers[selectedId];
+    const a = plant.clock - f.bornAt;
+    return (
+      <Table
+        rows={[
+          ['ID', f.id],
+          ['Organ', `Flower spike (${f.sex})`],
+          ['Parent', f.nodeId],
+          ['Age', `${age(f.bornAt)} of ${n1(f.lifespan)}`],
+          ['Stage', a < 5 ? 'lengthening' : a < 15 ? 'opening' : a < f.lifespan - 9 ? 'in flower' : 'going over'],
+          ['Dimensions', `${n1(f.length)} long, ${f.count} flowers`],
+          ['Depth', f.depth.toFixed(2)],
         ]}
       />
     );

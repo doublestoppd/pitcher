@@ -4,6 +4,7 @@ import { PAPER } from '../engine/color';
 import { matToSvg, smoothstep } from '../engine/geometry';
 import { matureLeaf } from '../engine/leafShape';
 import { NO_SWAY, chainPose, leafDecline, pitcherDecline } from '../engine/pose';
+import type { Sway } from '../engine/pose';
 import type { SolveDebug } from '../engine/solver';
 import { getIndex, plantBounds } from '../engine/spatial';
 import { STEM_DURATION } from '../engine/types';
@@ -13,7 +14,9 @@ import { AmbientAudio } from './ambientAudio';
 import { Life } from './life';
 import { DebugOverlay, NO_DEBUG } from './DebugOverlay';
 import type { DebugFlags } from './DebugOverlay';
+import { FlowerView } from './FlowerView';
 import { swayFor } from './animation';
+import { PitcherSwing } from './swing';
 import { bendMatrices } from './bend';
 import { DEFAULT_LOOK, gustAt, lightDir } from './look';
 import type { Look } from './look';
@@ -342,6 +345,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   // Ambient sway is applied imperatively (no React re-render per frame): each
   // chain is re-posed top-down and written straight to the three DOM nodes.
   const anim = useRef(new Map<string, Element>());
+  const swing = useRef(new PitcherSwing());
   useLayoutEffect(() => {
     const map = new Map<string, Element>();
     svgRef.current?.querySelectorAll('[data-anim]').forEach((el) => map.set(el.getAttribute('data-anim')!, el));
@@ -377,10 +381,24 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
         if (leaf.bornAt > c) continue;
         const lg = els.get(`leaf:${leaf.id}`);
         if (!lg) continue;
-        const amount = Math.min(1, (c - leaf.bornAt) / 3) * wind * (0.6 + 0.8 * (t === null ? 0 : gustAt(t, leaf.base.x)));
-        const ch = chainPose(p, leaf, c, t === null || wind <= 0 ? NO_SWAY : swayFor(leaf.id, t, leaf.length, amount));
+        const gust = t === null ? 0 : gustAt(t, leaf.base.x);
+        const amount = Math.min(1, (c - leaf.bornAt) / 3) * wind * (0.6 + 0.8 * gust);
         const nm = sway?.get(leaf.nodeId);
         const vm = nm ? matToSvg(nm) : null;
+        let sw: Sway = t === null || wind <= 0 ? NO_SWAY : swayFor(leaf.id, t, leaf.length, amount);
+        const td = leaf.tendrilId ? p.tendrils[leaf.tendrilId] : null;
+        const pit = td?.pitcherId ? p.pitchers[td.pitcherId] : null;
+        if (t !== null && td && pit) {
+          // a pitcher is a pendulum with a memory (see render/swing)
+          sw = swing.current.sway(leaf, td, pit, sw.leafRot, nm ? Math.atan2(nm[1], nm[0]) : 0);
+        } else if (t !== null && td?.grip && nm && c - td.bornAt > 2.2 && c - leaf.bornAt > 9) {
+          // a tendril holding a support stays on it while the stem moves
+          const gx = td.grip.x - nm[4];
+          const gy = td.grip.y - nm[5];
+          sw = { ...sw, tendrilEnd: { x: nm[0] * gx + nm[1] * gy, y: nm[2] * gx + nm[3] * gy } };
+        }
+        const ch = chainPose(p, leaf, c, sw);
+        if (t !== null && td && pit && ch.attach) swing.current.step(leaf, td, pit, t, wind, gust, ch.tip, ch.attach, nm);
         lg.setAttribute('transform', (vm ? vm + ' ' : '') + leafTransform(ch.base, ch.leafRot));
         if (ch.tendril) {
           const te = els.get(`tendril:${leaf.id}`);
@@ -391,6 +409,20 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
           }
         }
         if (ch.matrix) els.get(`pitcher:${leaf.id}`)?.setAttribute('transform', (vm ? vm + ' ' : '') + matToSvg(ch.matrix));
+      }
+      if (t !== null) swing.current.separate();
+      for (const f of Object.values(p.flowers)) {
+        const el = els.get(`flower:${f.id}`);
+        if (!el) continue;
+        const nm = sway?.get(f.nodeId);
+        if (!nm || t === null) {
+          el.removeAttribute('transform');
+          continue;
+        }
+        // a spike is a springy stalk: it nods about its foot
+        const n = p.nodes[f.nodeId];
+        const nod = n ? Math.sin(t * 1.1 + f.length) * 0.02 * wind * (0.5 + gustAt(t, n.pos.x)) : 0;
+        el.setAttribute('transform', matToSvg(nm) + (n ? ` rotate(${((nod * 180) / Math.PI).toFixed(2)} ${n.pos.x.toFixed(1)} ${n.pos.y.toFixed(1)})` : ''));
       }
     };
     if (!animate) return;
@@ -463,6 +495,10 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     }
     return lift;
   }, [plant, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  for (const f of Object.values(plant.flowers)) {
+    if (f.bornAt > clock) continue;
+    items.push({ z: f.depth, el: <FlowerView key={f.id} look={look} plant={plant} flower={f} clockKey={Math.round(clock * 8) / 8} /> });
+  }
   const lodK = Math.pow(2, view.bucket / 3) * look.detail;
   const region = view.all ? null : view.region;
   let culled = 0;
@@ -486,7 +522,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     items.push({ z: leaf.depth, el: <LeafView key={leaf.id} fine={view.all || leaf.length * leaf.lengthFactor * lodK >= 90} wear={Math.min(3, Math.floor(Math.max(0, clock - leaf.bornAt) / 26))} shadeId={`${uid}-ls`} look={look} lod={leafLod} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === leaf.id} /> });
     const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
     if (!t || t.bornAt > clock) continue;
-    items.push({ z: Math.max(t.depth, tendrilLift.get(t.id) ?? -Infinity), el: <TendrilView key={t.id} look={look} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === t.id} /> });
+    items.push({ z: Math.max(t.depth, tendrilLift.get(t.id) ?? -Infinity), el: <TendrilView key={t.grip ? `${t.id}@${Math.round(t.grip.x)},${Math.round(t.grip.y)}` : t.id} look={look} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === t.id} /> });
     const p = t.pitcherId ? plant.pitchers[t.pitcherId] : null;
     if (!p || pitcherGone >= 1) continue;
     items.push({
