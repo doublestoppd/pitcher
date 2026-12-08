@@ -4,7 +4,7 @@ import { matToSvg, smoothstep } from '../engine/geometry';
 import { NO_SWAY, chainPose } from '../engine/pose';
 import type { SolveDebug } from '../engine/solver';
 import { plantBounds } from '../engine/spatial';
-import { PITCHER_LIFESPAN } from '../engine/types';
+import { PITCHER_LIFESPAN, STEM_DURATION } from '../engine/types';
 import type { Plant, Vec } from '../engine/types';
 import { DebugOverlay, NO_DEBUG } from './DebugOverlay';
 import type { DebugFlags } from './DebugOverlay';
@@ -234,11 +234,12 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
           const m = leaf.length * 2;
           if (leaf.base.x < x0 - m || leaf.base.x > x1 + m || leaf.base.y < y0 - m || leaf.base.y > y1 + m) continue;
         }
+        if (leaf.bornAt > c) continue;
         const lg = els.get(`leaf:${leaf.id}`);
         if (!lg) continue;
         const sway = t === null ? NO_SWAY : swayFor(leaf.id, t, leaf.length, Math.min(1, (c - leaf.bornAt) / 3));
         const ch = chainPose(p, leaf, c, sway);
-        lg.setAttribute('transform', leafTransform(leaf.base, ch.leafRot));
+        lg.setAttribute('transform', leafTransform(ch.base, ch.leafRot));
         if (ch.tendril) els.get(`tendril:${leaf.id}`)?.setAttribute('d', tendrilPath(ch));
         if (ch.matrix) els.get(`pitcher:${leaf.id}`)?.setAttribute('transform', matToSvg(ch.matrix));
       }
@@ -275,16 +276,21 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   const items: Array<{ z: number; el: JSX.Element }> = [];
   for (const vid of plant.vineOrder) {
     const vine = plant.vines[vid];
+    if (vine.bornAt > clock) continue;
+    // a vine with an elongating internode follows the exact clock; older ones only thicken slowly
+    const lastNode = vine.nodeIds.length ? plant.nodes[vine.nodeIds[vine.nodeIds.length - 1]] : null;
+    const growing = clock < plant.clock || (lastNode !== null && clock - lastNode.bornAt < STEM_DURATION + 0.2);
     items.push({
       z: vine.depth - 0.002,
-      el: <VineView key={vine.id} plant={plant} vine={vine} nodeCount={vine.nodeIds.length} clock={Math.round(clock * 8) / 8} selected={selectedId === vine.id} />,
+      el: <VineView key={vine.id} plant={plant} vine={vine} nodeCount={vine.nodeIds.length} clock={growing ? clock : Math.round(clock * 8) / 8} selected={selectedId === vine.id} />,
     });
   }
   for (const leaf of Object.values(plant.leaves)) {
+    if (leaf.bornAt > clock) continue;
     const key = clock - leaf.bornAt > SETTLE_AGE ? SETTLED : clock;
     items.push({ z: leaf.depth, el: <LeafView key={leaf.id} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === leaf.id} /> });
     const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
-    if (!t) continue;
+    if (!t || t.bornAt > clock) continue;
     items.push({ z: t.depth, el: <TendrilView key={t.id} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === t.id} /> });
     const p = t.pitcherId ? plant.pitchers[t.pitcherId] : null;
     if (!p) continue;

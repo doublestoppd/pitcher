@@ -360,6 +360,8 @@ export const DEFAULT_SOLVER: SolverConfig = {
 };
 
 /** Timing constants, in plastochrons. */
+/** Plastochrons an internode takes to elongate to its stored length. */
+export const STEM_DURATION = 1;
 export const LEAF_DURATION = 2.6;
 export const PITCHER_DELAY = 1.1;
 export const PITCHER_DURATION = 5.5;

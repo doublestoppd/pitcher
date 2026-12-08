@@ -3,7 +3,7 @@ import { getAsset } from '../engine/assets';
 import { darken, depthTint, lighten, mix } from '../engine/color';
 import { add, cubic, f1, f2, fromAngle, matToSvg, polyPath, ribbonOutline, ribbonPath, rotate, smoothstep } from '../engine/geometry';
 
-import { chainPose, stemRadius, vineSegments } from '../engine/pose';
+import { chainPose, stemRadius, vineSegmentsAt } from '../engine/pose';
 import type { ChainPose } from '../engine/pose';
 import type { Leaf, Pitcher, PitcherAppearance, Plant, Vec, Vine } from '../engine/types';
 import { buildLeafArt, leafColors } from './leafArt';
@@ -44,7 +44,7 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
   const off = rotate({ x: 2.2 + leaf.depth, y: 3.4 + leaf.depth * 1.5 }, -c.leafRot);
   const sw = 0.45 + 0.1 * leaf.depth;
   return (
-    <g data-oid={leaf.id} data-kind="leaf" data-anim={`leaf:${leaf.id}`} transform={leafTransform(leaf.base, c.leafRot)}>
+    <g data-oid={leaf.id} data-kind="leaf" data-anim={`leaf:${leaf.id}`} transform={leafTransform(c.base, c.leafRot)}>
       {leaf.depth > -0.5 && <path d={art.outline} fill={SHADOW} opacity={0.1} transform={`translate(${f1(off.x)} ${f1(off.y)})`} />}
       <path d={art.far} fill={colors.far} />
       <path d={art.near} fill={colors.near} />
@@ -236,7 +236,7 @@ interface VineProps {
 }
 
 export const VineView = memo(function VineView({ plant, vine, clock, selected }: VineProps) {
-  const segs = vineSegments(plant, vine);
+  const segs = vineSegmentsAt(plant, vine, clock);
   if (!segs.length) return null;
   const g = plant.genome;
   const green = depthTint(g.stemColor, vine.depth);
@@ -268,11 +268,11 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected }:
     const wood = smoothstep(7, 42, clock - seg.node.bornAt) * 0.8;
     if (wood > 0.04) overlays.push(<path key={seg.node.id} d={ribbonPath(segPts, segW, f1)} fill={woody} opacity={f2(wood)} />);
     // node: a slight collar where the leaf clasps the stem
-    const n = fromAngle(seg.node.heading + Math.PI / 2, r * 1.12);
+    const n = fromAngle(seg.heading + Math.PI / 2, r * 1.12);
     marks += `M${f1(seg.p3.x - n.x)} ${f1(seg.p3.y - n.y)}L${f1(seg.p3.x + n.x)} ${f1(seg.p3.y + n.y)}`;
     rPrev = r;
   });
-  const last = segs[segs.length - 1].node;
+  const last = { pos: segs[segs.length - 1].p3, heading: segs[segs.length - 1].heading };
   const rTip = widths[widths.length - 1];
   // the growing tip: a furled spear of the next leaf
   const tipLen = 9 + rTip * 3.2;
@@ -287,7 +287,7 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected }:
       {overlays}
       <path d={highlight} fill="none" stroke={lighten(green, 0.5)} strokeOpacity={0.28} strokeWidth={0.7} strokeLinecap="round" />
       <path d={marks} fill="none" stroke={darken(green, 0.5)} strokeOpacity={0.35} strokeWidth={0.7} strokeLinecap="round" />
-      {vine.active && <path d={tipPath} fill={young} stroke={darken(young, 0.35)} strokeWidth={0.4} strokeLinejoin="round" />}
+      {(vine.active || segs.length < vine.nodeIds.length) && <path d={tipPath} fill={young} stroke={darken(young, 0.35)} strokeWidth={0.4} strokeLinejoin="round" />}
     </g>
   );
 });

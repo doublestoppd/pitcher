@@ -261,6 +261,8 @@ function buildNodeAndLeaf(ctx: Ctx, r: Rng, nominal: boolean): Built {
     c1: add(ctx.tip.pos, fromAngle(ctx.tip.heading, node.handleOut)),
     c2: add(pos, fromAngle(heading, -node.handleIn)),
     p3: pos,
+    heading,
+    ext: 1,
   };
 
   // --- leaf

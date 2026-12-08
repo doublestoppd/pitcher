@@ -4,7 +4,7 @@ import { leafLocalGeom, leafPose, leafTipWorld, matureLeaf } from './leafShape';
 import type { LeafLocalGeom, LeafPose } from './leafShape';
 import { buildPitcherGeom, pitcherAttachDir, pitcherDevPose, pitcherMatrix } from './pitcherShape';
 import type { PitcherDevPose, PitcherGeom } from './pitcherShape';
-import { LEAF_DURATION, PITCHER_DURATION } from './types';
+import { LEAF_DURATION, PITCHER_DURATION, STEM_DURATION } from './types';
 import type { GrowthNode, Leaf, Pitcher, Plant, Tendril, Vec, Vine } from './types';
 
 /**
@@ -32,6 +32,8 @@ export interface ChainPose {
   leafGeom: LeafLocalGeom;
   /** World rotation of the leaf's local frame. */
   leafRot: number;
+  /** Current world position of the leaf base (rides the elongating internode). */
+  base: Vec;
   tip: Vec;
   tipAngle: number;
   tendril: Tendril | null;
@@ -96,7 +98,17 @@ export function tendrilHalfWidths(t: Tendril, endWidth: number, samples = TENDRI
 /** Pose of a leaf and everything hanging from it. */
 export function chainPose(plant: Plant, leaf: Leaf, clock: number, sway: Sway = NO_SWAY): ChainPose {
   const growth = leafGrowthAt(leaf, clock);
-  const pose = leafPose(leaf, growth);
+  let pose = leafPose(leaf, growth);
+  let base = leaf.base;
+  if (clock - leaf.bornAt < STEM_DURATION) {
+    // the internode below is still elongating: the leaf rides its tip
+    const node = plant.nodes[leaf.nodeId];
+    const np = nodePoseAt(plant, node, clock);
+    if (np.ext < 1) {
+      base = { x: leaf.base.x + np.pos.x - node.pos.x, y: leaf.base.y + np.pos.y - node.pos.y };
+      pose = { ...pose, angle: pose.angle + wrapAngle(np.heading - node.heading) };
+    }
+  }
   let geom: LeafLocalGeom;
   let tip: Vec;
   let tipAngle: number;
@@ -108,7 +120,7 @@ export function chainPose(plant: Plant, leaf: Leaf, clock: number, sway: Sway = 
   } else {
     geom = growth >= 1 ? matureLeaf(leaf).geom : leafLocalGeom(leaf, pose);
     const w = leafTipWorld(leaf, pose, geom, sway.leafRot);
-    tip = w.tip;
+    tip = base === leaf.base ? w.tip : { x: w.tip.x + base.x - leaf.base.x, y: w.tip.y + base.y - leaf.base.y };
     tipAngle = w.tipAngle;
   }
   const out: ChainPose = {
@@ -116,6 +128,7 @@ export function chainPose(plant: Plant, leaf: Leaf, clock: number, sway: Sway = 
     leafPose: pose,
     leafGeom: geom,
     leafRot: pose.angle + sway.leafRot,
+    base,
     tip,
     tipAngle,
     tendril: null,
@@ -168,6 +181,65 @@ export interface StemSegment {
   c1: Vec;
   c2: Vec;
   p3: Vec;
+  /** Stem tangent angle at p3. */
+  heading: number;
+  /** Elongation 0..1 (1 = the stored, final internode). */
+  ext: number;
+}
+
+const wrapAngle = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+
+/** Elongation 0..1 of the internode that ends at `node`. Complete once a later node exists. */
+export function nodeExtAt(plant: Plant, node: GrowthNode, clock: number): number {
+  const age = clock - node.bornAt;
+  if (age >= STEM_DURATION) return 1;
+  if (age <= 0) return 0;
+  const vine = plant.vines[node.vineId];
+  const nextId = vine.nodeIds[node.index + 1];
+  if (nextId && plant.nodes[nextId].bornAt <= clock) return 1;
+  const t = age / STEM_DURATION;
+  return t * (2 - t) * 0.6 + t * 0.4; // quick emergence, gentle arrival
+}
+
+/** The stored (final) Bézier of the internode arriving at `node`. */
+export function nodeSegment(plant: Plant, node: GrowthNode): StemSegment {
+  const vine = plant.vines[node.vineId];
+  const prev = node.index > 0 ? plant.nodes[vine.nodeIds[node.index - 1]] : null;
+  const p0 = prev ? prev.pos : vine.origin;
+  const h0 = prev ? prev.heading : vine.heading0;
+  return { node, p0, c1: add(p0, fromAngle(h0, node.handleOut)), c2: add(node.pos, fromAngle(node.heading, -node.handleIn)), p3: node.pos, heading: node.heading, ext: 1 };
+}
+
+/** The part [0, e] of a segment, as its own Bézier (de Casteljau). */
+function trimSegment(s: StemSegment, e: number): StemSegment {
+  const l = (a: Vec, b: Vec): Vec => ({ x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e });
+  const a = l(s.p0, s.c1);
+  const b = l(s.c1, s.c2);
+  const c = l(s.c2, s.p3);
+  const ab = l(a, b);
+  const bc = l(b, c);
+  const p = l(ab, bc);
+  const tan = e > 0.02 ? { x: p.x - ab.x, y: p.y - ab.y } : { x: s.c1.x - s.p0.x, y: s.c1.y - s.p0.y };
+  return { node: s.node, p0: s.p0, c1: a, c2: ab, p3: p, heading: Math.atan2(tan.y, tan.x), ext: e };
+}
+
+/** Current position and heading of a node while its internode elongates. */
+export function nodePoseAt(plant: Plant, node: GrowthNode, clock: number): { pos: Vec; heading: number; ext: number } {
+  const ext = nodeExtAt(plant, node, clock);
+  if (ext >= 1) return { pos: node.pos, heading: node.heading, ext: 1 };
+  const s = trimSegment(nodeSegment(plant, node), ext);
+  return { pos: s.p3, heading: s.heading, ext };
+}
+
+/** Stem segments as they are at `clock`: unborn nodes are left out, the growing internode is partial. */
+export function vineSegmentsAt(plant: Plant, vine: Vine, clock: number): StemSegment[] {
+  const out: StemSegment[] = [];
+  for (const s of vineSegments(plant, vine)) {
+    if (s.node.bornAt > clock) break;
+    const ext = nodeExtAt(plant, s.node, clock);
+    out.push(ext >= 1 ? s : trimSegment(s, ext));
+  }
+  return out;
 }
 
 export function vineSegments(plant: Plant, vine: Vine): StemSegment[] {
@@ -182,6 +254,8 @@ export function vineSegments(plant: Plant, vine: Vine): StemSegment[] {
       c1: add(prevPos, fromAngle(prevHeading, node.handleOut)),
       c2: add(node.pos, fromAngle(node.heading, -node.handleIn)),
       p3: node.pos,
+      heading: node.heading,
+      ext: 1,
     });
     prevPos = node.pos;
     prevHeading = node.heading;

@@ -57,6 +57,9 @@ export function App() {
   const [lastSolve, setLastSolve] = useState<SolveDebug | null>(null);
   const [fps, setFps] = useState(0);
   const [message, setMessage] = useState('');
+  /** Timeline: null = live, otherwise the past clock being viewed. */
+  const [view, setView] = useState<number | null>(null);
+  const [replay, setReplay] = useState(false);
   const sceneRef = useRef<SceneHandle>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -115,6 +118,35 @@ export function App() {
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [auto, speed]);
+
+  // any change to the plant returns the view to the present
+  useEffect(() => {
+    setView(null);
+    setReplay(false);
+  }, [version, auto]);
+
+  // replay: sweep the view clock from the start to the present (a time-lapse of the stored history)
+  useEffect(() => {
+    if (!replay) return;
+    let raf = 0;
+    let last = performance.now();
+    const end = plantRef.current.clock;
+    const rate = Math.max(1.5, end / 14);
+    let t = 0;
+    const tick = (ms: number): void => {
+      t += Math.min(0.1, (ms - last) / 1000) * rate;
+      last = ms;
+      if (t >= end) {
+        setView(null);
+        setReplay(false);
+        return;
+      }
+      setView(t);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [replay]);
 
   /* ---------------------------------------------------------- genome */
   const setGene = <K extends keyof Genome>(key: K, value: Genome[K]): void => {
@@ -255,7 +287,7 @@ export function App() {
               ref={sceneRef}
               plant={plant}
               version={version}
-              clock={clock}
+              clock={view ?? clock}
               uid="lab"
               selectedId={selection?.id ?? null}
               onSelect={onSelect}
@@ -281,6 +313,33 @@ export function App() {
               <button onClick={() => sceneRef.current?.fit()}>Fit plant</button>
               <button onClick={() => sceneRef.current?.reset()}>Reset camera</button>
               {selection?.kind === 'pitcher' && plant.pitchers[selection.id] && <button onClick={() => focusPitcher(plant.pitchers[selection.id])}>Focus pitcher</button>}
+            </div>
+            <div className="timeline">
+              <button
+                className={replay ? 'active' : ''}
+                onClick={() => {
+                  setAuto(false);
+                  setReplay(!replay);
+                }}
+              >
+                {replay ? 'Stop' : 'Replay growth'}
+              </button>
+              <input
+                type="range"
+                aria-label="Timeline"
+                min={0}
+                max={Math.max(0.01, clock)}
+                step={0.01}
+                value={view ?? clock}
+                onChange={(e) => {
+                  const v = parseFloat(e.target.value);
+                  setReplay(false);
+                  setAuto(false);
+                  setView(v >= clock - 0.005 ? null : v);
+                }}
+              />
+              <span className="muted">{view === null ? `now · ${clock.toFixed(1)}` : `${view.toFixed(1)} / ${clock.toFixed(1)}`}</span>
+              {view !== null && !replay && <button onClick={() => setView(null)}>Back to now</button>}
             </div>
             <button className="panel-toggle" onClick={() => setPanel(!panel)}>
               {panel ? 'Hide panel ›' : '‹ Controls'}
