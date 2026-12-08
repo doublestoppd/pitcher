@@ -4,7 +4,7 @@ import { leafLocalGeom, leafPose, leafTipWorld, matureLeaf } from './leafShape';
 import type { LeafLocalGeom, LeafPose } from './leafShape';
 import { buildPitcherGeom, pitcherAttachDir, pitcherDevPose, pitcherMatrix } from './pitcherShape';
 import type { PitcherDevPose, PitcherGeom } from './pitcherShape';
-import { LEAF_DURATION, PITCHER_DURATION, STEM_DURATION } from './types';
+import { LEAF_DURATION, LEAF_FADE, PITCHER_DURATION, PITCHER_FADE, STEM_DURATION } from './types';
 import type { GrowthNode, Leaf, Pitcher, Plant, Tendril, Vec, Vine } from './types';
 
 /**
@@ -18,6 +18,25 @@ export const pitcherDevAt = (p: Pitcher, clock: number): number => clamp((clock 
 export const tendrilExtAt = (t: Tendril, clock: number): number =>
   lerp(0.25, 1, smoothstep(0, 2.2, clock - t.bornAt));
 
+/* ------------------------------------------------------------------ life */
+
+/** How far a pitcher is through dying: 0 = alive, 1 = dropped. A pure function of the clock. */
+export function pitcherDecline(plant: Plant, p: Pitcher, clock: number): number {
+  if (!plant.ageing || p.kept) return 0;
+  return clamp((clock - p.bornAt - p.lifespan) / PITCHER_FADE);
+}
+
+/** How far a leaf is through dying: 0 = alive, 1 = dropped. A leaf carrying a kept pitcher never ages. */
+export function leafDecline(plant: Plant, leaf: Leaf, clock: number): number {
+  if (!plant.ageing) return 0;
+  const age = clock - leaf.bornAt - leaf.lifespan;
+  if (age <= 0) return 0;
+  const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
+  const p = t?.pitcherId ? plant.pitchers[t.pitcherId] : null;
+  if (p?.kept) return 0;
+  return clamp(age / LEAF_FADE);
+}
+
 export interface Sway {
   leafRot: number;
   pitcherDx: number;
@@ -30,6 +49,9 @@ export interface ChainPose {
   growth: number;
   leafPose: LeafPose;
   leafGeom: LeafLocalGeom;
+  /** Dying back: 0 = alive .. 1 = dropped, for the leaf and for its pitcher. */
+  leafDecline: number;
+  pitcherDecline: number;
   /** World rotation of the leaf's local frame. */
   leafRot: number;
   /** Current world position of the leaf base (rides the elongating internode). */
@@ -109,22 +131,31 @@ export function chainPose(plant: Plant, leaf: Leaf, clock: number, sway: Sway = 
       pose = { ...pose, angle: pose.angle + wrapAngle(np.heading - node.heading) };
     }
   }
+  const dying = leafDecline(plant, leaf, clock);
+  if (dying > 0) {
+    // a dying leaf sags toward the ground, curls and narrows
+    const sag = smoothstep(0, 1, dying);
+    const down = Math.cos(pose.angle) >= 0 ? 1 : -1;
+    pose = { angle: pose.angle + down * 0.5 * sag, scale: pose.scale * (1 - 0.08 * sag), widthMul: pose.widthMul * (1 - 0.45 * sag), bendMul: pose.bendMul * (1 + 0.7 * sag) };
+  }
   let geom: LeafLocalGeom;
   let tip: Vec;
   let tipAngle: number;
-  if (growth >= 1 && sway.leafRot === 0) {
+  if (growth >= 1 && sway.leafRot === 0 && dying === 0) {
     const m = matureLeaf(leaf);
     geom = m.geom;
     tip = m.tip;
     tipAngle = m.tipAngle;
   } else {
-    geom = growth >= 1 ? matureLeaf(leaf).geom : leafLocalGeom(leaf, pose);
+    geom = growth >= 1 && dying === 0 ? matureLeaf(leaf).geom : leafLocalGeom(leaf, pose);
     const w = leafTipWorld(leaf, pose, geom, sway.leafRot);
     tip = base === leaf.base ? w.tip : { x: w.tip.x + base.x - leaf.base.x, y: w.tip.y + base.y - leaf.base.y };
     tipAngle = w.tipAngle;
   }
   const out: ChainPose = {
     growth,
+    leafDecline: dying,
+    pitcherDecline: 0,
     leafPose: pose,
     leafGeom: geom,
     leafRot: pose.angle + sway.leafRot,
@@ -154,6 +185,15 @@ export function chainPose(plant: Plant, leaf: Leaf, clock: number, sway: Sway = 
     return out;
   }
   const dev = pitcherDevPose(pitcherDevAt(pitcher, clock));
+  // a pitcher dies with its leaf if it has not already gone
+  const gone = Math.max(pitcherDecline(plant, pitcher, clock), dying);
+  out.pitcherDecline = gone;
+  if (gone > 0) {
+    const wither = smoothstep(0.4, 1, gone);
+    dev.widthMul *= 1 - 0.42 * wither;
+    dev.scale *= 1 - 0.1 * wither;
+    dev.lid *= 1 - 0.9 * wither; // the lid collapses over the mouth
+  }
   const ext = dev.extension * lerp(0.3, 1, leafScale);
   const attach = {
     x: tip.x + tendril.restOffset.x * ext + sway.pitcherDx,

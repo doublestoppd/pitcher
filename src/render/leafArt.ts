@@ -18,12 +18,17 @@ export interface LeafArt {
   colors: { near: string; far: string; stroke: string; midrib: string; vein: string; sheen: string };
 }
 
-export function leafColors(genome: Genome, leaf: Leaf, age: number, look: Look = DEFAULT_LOOK): LeafArt['colors'] {
+export function leafColors(genome: Genome, leaf: Leaf, age: number, look: Look = DEFAULT_LOOK, decline = 0): LeafArt['colors'] {
   const youth = 1 - smoothstep(1.2, 6.5, age);
   let base = adjust(genome.leafColor, leaf.hueShift, 0, leaf.lightShift);
   base = mix(base, genome.leafYoungColor, youth * 0.8);
   const underside = leaf.depth < -0.15;
   if (underside) base = adjust(base, 6, -0.07, 0.06);
+  if (decline > 0) {
+    // dying back: yellow first, then brown
+    base = mix(base, '#c9b055', smoothstep(0, 0.5, decline) * 0.85);
+    base = mix(base, '#8a6a42', smoothstep(0.35, 1, decline) * 0.9);
+  }
   // blades lying square to the light are brighter than those seen along it
   base = adjust(base, 0, 0, (facingLight(look, leaf.angle) - 0.62) * 0.075);
   base = depthTint(base, leaf.depth, look.haze);

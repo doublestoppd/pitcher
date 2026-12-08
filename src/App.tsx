@@ -53,7 +53,6 @@ export function App() {
   const [animate, setAnimate] = useState(true);
   const [grid, setGrid] = useState(false);
   const [track, setTrack] = useState(false);
-  const [senescence, setSenescence] = useState(false);
   const [panel, setPanel] = useState(true);
   const [selection, setSelection] = useState<{ id: string; kind: string } | null>(null);
   const [lastSolve, setLastSolve] = useState<SolveDebug | null>(null);
@@ -296,10 +295,10 @@ export function App() {
               vines <b>{stats.vines}</b>
             </span>
             <span>
-              nodes <b>{stats.nodes}/{nodeBudget(plant)}</b>
+              nodes <b>{stats.nodes}</b>
             </span>
             <span>
-              leaves <b>{stats.leaves}</b>
+              leaves <b>{stats.leaves}/{nodeBudget(plant)}</b>
             </span>
             <span>
               pitchers <b>{stats.pitchers}</b>
@@ -341,7 +340,6 @@ export function App() {
               lastSolve={lastSolve}
               animate={animate}
               showGrid={grid}
-              senescence={senescence}
               autoTrack={track}
               look={look}
               onMoveSupport={onMoveSupport}
@@ -430,6 +428,14 @@ export function App() {
                   </button>
                 </Row>
                 <Slider label="Growth speed" min={0.1} max={12} step={0.1} value={speed} onChange={setSpeed} format={(v) => `${v.toFixed(1)}×`} />
+                <Toggle
+                  label="Ageing (leaves and pitchers die and are replaced)"
+                  checked={plant.ageing}
+                  onChange={(on) => {
+                    plantRef.current.ageing = on;
+                    touch();
+                  }}
+                />
                 <Toggle label="Camera follows growth" checked={track} onChange={setTrack} />
                 <Note kind="info">Time is measured in plastochrons (one node per unit). Speed is plastochrons per second.</Note>
               </Section>
@@ -479,7 +485,6 @@ export function App() {
                   ))}
                   <Toggle label="Grid" checked={grid} onChange={setGrid} />
                   <Toggle label="Ambient animation" checked={animate} onChange={setAnimate} />
-                  <Toggle label="Pitcher senescence" checked={senescence} onChange={setSenescence} />
                 </div>
                 <Slider label="Light direction" min={-70} max={70} step={1} value={look.lightAngle} onChange={(v) => setLook((l) => ({ ...l, lightAngle: v }))} format={(v) => (v < -2 ? `${(-v).toFixed(0)}° left` : v > 2 ? `${v.toFixed(0)}° right` : 'overhead')} />
                 <Slider label="Shadows" min={0} max={2.5} step={0.05} value={look.shadow} onChange={(v) => setLook((l) => ({ ...l, shadow: v }))} />
@@ -537,7 +542,7 @@ export function App() {
                     </Note>
                   </div>
                 )}
-                {isFullGrown(plant) && <Note kind="info">This plant is full grown: every vine has reached its length and its {nodeBudget(plant)}-node allowance is used. Select a leaf and prune to let a new shoot grow.</Note>}
+                {isFullGrown(plant) && <Note kind="info">This plant is full grown: every vine has reached its length and its allowance of {nodeBudget(plant)} leaves is used. {plant.ageing ? 'New shoots will start as old leaves die; pruning makes room sooner.' : 'Select a leaf and prune to let a new shoot grow.'}</Note>}
                 <Inspector plant={plant} selectedId={selection?.id ?? null} kind={selection?.kind ?? null} onChange={touch} onFocus={focusPitcher} />
               </Section>
 

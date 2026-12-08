@@ -12,6 +12,7 @@ describe.skipIf(!env.STRESS)('stress', () => {
     for (const seed of [4, 17]) {
       // size limits lifted far beyond any real plant, to measure how the engine scales
       const plant = createPlant(seed, { vineLength: 400, maxVines: 40 }, DEFAULT_SOLVER);
+      plant.ageing = false;
       let done = 0;
       for (const target of [100, 250, 500, 1000, 2000]) {
         const t0 = performance.now();

@@ -8,7 +8,7 @@ import { Rng, rngFor } from './rng';
 import { getIndex, leafCircles, pitcherCircles, stemCircles, tendrilCircles } from './spatial';
 import type { Circle, SpatialIndex } from './spatial';
 import { nearestSupport } from './supports';
-import { PITCHER_DELAY } from './types';
+import { LEAF_LIFESPAN, PITCHER_DELAY, PITCHER_LIFESPAN } from './types';
 import type { GrowthNode, Leaf, Pitcher, PitcherAppearance, PitcherShapeParams, Plant, SolverConfig, Tendril, Vec, Vine } from './types';
 
 /**
@@ -337,6 +337,7 @@ function buildNodeAndLeaf(ctx: Ctx, r: Rng, nominal: boolean): Built {
     hueShift: idr.spread() * 5,
     lightShift: idr.spread() * 0.03,
     bornAt: plant.clock,
+    lifespan: LEAF_LIFESPAN * rngFor(plant.seed, node.leafId!, 'life').range(0.75, 1.3),
     growth: 0,
     stage: 'emerging',
     tendrilId: null,
@@ -410,6 +411,7 @@ function buildTendrilAndPitcher(ctx: Ctx, leaf: Leaf, r: Rng, tweak: PitcherTwea
     appearance: { ...id.appearance },
     theme: null,
     bornAt: plant.clock + PITCHER_DELAY,
+    lifespan: PITCHER_LIFESPAN * rngFor(plant.seed, pitcherId, 'life').range(0.65, 1.3),
     dev: 0,
     stage: 'tendril',
   };
@@ -686,7 +688,7 @@ export function solveExtension(plant: Plant, vine: Vine, solver: SolverConfig): 
     vine,
     solver,
     index,
-    eventIndex: plant.eventCounter,
+    eventIndex: plant.growthCounter,
     nodeIndex,
     ontogeny,
     nodeId,

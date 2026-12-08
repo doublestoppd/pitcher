@@ -2,12 +2,12 @@ import { clamp } from './geometry';
 import { createGenome } from './genome';
 import { leafStageOf } from './leafShape';
 import { pitcherStageOf } from './pitcherShape';
-import { leafGrowthAt, pitcherDevAt, tendrilExtAt, vineSegments } from './pose';
+import { leafDecline, leafGrowthAt, pitcherDecline, pitcherDevAt, tendrilExtAt, vineSegments } from './pose';
 import { rngFor } from './rng';
 import { HABIT_TRAITS, solveExtension } from './solver';
 import type { SolveDebug } from './solver';
 import { getIndex, invalidateIndex, stemCircles } from './spatial';
-import { DATA_FORMAT_VERSION, GROWTH_ALGORITHM_VERSION, PITCHER_LIFESPAN } from './types';
+import { DATA_FORMAT_VERSION, GROWTH_ALGORITHM_VERSION } from './types';
 import type { Genome, GrowthEvent, Plant, PlantStage, SolverConfig, Support, SupportKind, Vine } from './types';
 
 /**
@@ -72,6 +72,8 @@ export function createPlant(seed: number, genomePatch?: Partial<Genome>, solver?
     pitchers: {},
     history: [],
     eventCounter: 0,
+    growthCounter: 0,
+    ageing: true,
     vineCounter: 1,
     pendingShoots: 0,
     regrowVineId: null,
@@ -96,7 +98,7 @@ function plantStage(plant: Plant): PlantStage {
 }
 
 /** Refresh the stored developmental state of every organ from the clock. */
-export function refreshDevelopment(plant: Plant, senescence = false): void {
+export function refreshDevelopment(plant: Plant): void {
   const c = plant.clock;
   for (const leaf of Object.values(plant.leaves)) {
     if (leaf.stage === 'mature') continue;
@@ -108,7 +110,7 @@ export function refreshDevelopment(plant: Plant, senescence = false): void {
   }
   for (const p of Object.values(plant.pitchers)) {
     p.dev = pitcherDevAt(p, c);
-    p.stage = senescence && c - p.bornAt > PITCHER_LIFESPAN ? 'senescent' : pitcherStageOf(p.dev);
+    p.stage = pitcherDecline(plant, p, c) > 0 ? 'senescent' : pitcherStageOf(p.dev);
   }
   // the life stage never goes backwards (pruning the main vine does not make the plant a seedling again)
   const order: PlantStage[] = ['seedling', 'rosette', 'climbing', 'mature'];
@@ -154,7 +156,7 @@ function countKind(plant: Plant, kind: Vine['kind']): number {
 
 function startLateral(plant: Plant, preferVineId: string | null = null): Vine | null {
   const g = plant.genome;
-  const r = rngFor(plant.seed, 'lateral', plant.eventCounter);
+  const r = rngFor(plant.seed, 'lateral', plant.growthCounter);
   const eligible: string[] = [];
   let preferred: string | null = null;
   for (const vid of plant.vineOrder) {
@@ -203,7 +205,7 @@ function startLateral(plant: Plant, preferVineId: string | null = null): Vine | 
 
 function startBasal(plant: Plant): Vine {
   const g = plant.genome;
-  const r = rngFor(plant.seed, 'basal', plant.eventCounter);
+  const r = rngFor(plant.seed, 'basal', plant.growthCounter);
   const existing = countKind(plant, 'basal');
   const side = existing % 2 === 0 ? -plant.vines.v0.side : plant.vines.v0.side;
   const id = `v${plant.vineCounter++}`;
@@ -233,7 +235,7 @@ function startBasal(plant: Plant): Vine {
 
 const MIN_SHOOT = 5;
 
-/** Total nodes the plant may carry: the main vine plus its allowance of side shoots. */
+/** Total living leaves the plant may carry: the main vine plus its allowance of side shoots. */
 export function nodeBudget(plant: Plant): number {
   const g = plant.genome;
   return Math.round(g.vineLength * (1 + Math.max(0, g.maxVines - 1) * 0.7));
@@ -246,14 +248,19 @@ export function nodeBudget(plant: Plant): number {
  * budget — so pruning is what makes room for new growth.
  */
 export function shootRoom(plant: Plant): number {
-  const live = plant.vineOrder.filter((id) => !plant.vines[id].pruned).length;
-  if (live >= plant.genome.maxVines) return 0;
-  // room already promised to vines that are still growing is not available
+  // Vines that count against the limit: growing ones, and finished ones that still carry most of their leaves.
+  // A cut vine, or one that has gone mostly bare with age, no longer holds a slot.
+  let live = 0;
   let committed = 0;
   for (const id of plant.vineOrder) {
     const v = plant.vines[id];
-    committed += v.active ? Math.max(v.maxNodes, v.nodeIds.length) : v.nodeIds.length;
+    let leafy = 0;
+    for (const nid of v.nodeIds) if (plant.nodes[nid].leafId) leafy++;
+    // the allowance is spent by living leaves, plus the room promised to vines that are still growing
+    committed += leafy + (v.active ? Math.max(0, v.maxNodes - v.nodeIds.length) : 0);
+    if (v.active || (!v.pruned && leafy * 2 >= v.nodeIds.length)) live++;
   }
+  if (live >= plant.genome.maxVines) return 0;
   const room = nodeBudget(plant) - committed;
   return room >= MIN_SHOOT ? room : 0;
 }
@@ -270,8 +277,9 @@ export function isFullGrown(plant: Plant): boolean {
  * length and the vine limit is reached, so nothing can grow until one is pruned.
  */
 export function growStep(plant: Plant, solver: SolverConfig): SolveDebug | null {
+  shedDead(plant);
   const g = plant.genome;
-  const r = rngFor(plant.seed, 'event', plant.eventCounter);
+  const r = rngFor(plant.seed, 'event', plant.growthCounter);
   const main = plant.vines.v0;
   const mainLen = main.nodeIds.length;
   const laterals = countKind(plant, 'lateral');
@@ -306,6 +314,7 @@ export function growStep(plant: Plant, solver: SolverConfig): SolveDebug | null 
     }
   }
   const debug = extendVine(plant, vine, solver);
+  plant.growthCounter++;
   refreshDevelopment(plant);
   return debug;
 }
@@ -315,13 +324,75 @@ export function growNodes(plant: Plant, count: number, solver: SolverConfig): So
   let last: SolveDebug | null = null;
   for (let i = 0; i < count; i++) {
     const dbg = growStep(plant, solver);
-    if (!dbg) break;
-    last = dbg;
+    // a full-grown plant that ages still lives through the plastochron; one that does not age has nothing left to do
+    if (!dbg && !plant.ageing) break;
+    last = dbg ?? last;
     plant.clock += 1;
     plant.nextGrowthAt = plant.clock;
   }
   refreshDevelopment(plant);
   return last;
+}
+
+/* ------------------------------------------------------------------ ageing */
+
+/**
+ * Remove everything that has finished dying at the current clock: dropped
+ * pitchers, dropped leaves (with their tendril and pitcher) and side shoots
+ * that have lost every leaf and carry no shoots of their own. The stems of
+ * living vines stay, bare. Nothing that remains is altered.
+ *
+ * Called at the start of every growth event and after time advances, so the
+ * plant's state at each growth event depends only on the clock, not on how
+ * time was stepped.
+ */
+export function shedDead(plant: Plant): { leaves: number; pitchers: number; vines: number } {
+  const out = { leaves: 0, pitchers: 0, vines: 0 };
+  if (!plant.ageing) return out;
+  const c = plant.clock;
+  for (const leaf of Object.values(plant.leaves)) {
+    if (leafDecline(plant, leaf, c) < 1) continue;
+    const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
+    if (t) {
+      if (t.pitcherId && plant.pitchers[t.pitcherId]) {
+        delete plant.pitchers[t.pitcherId];
+        out.pitchers++;
+      }
+      delete plant.tendrils[t.id];
+    }
+    const node = plant.nodes[leaf.nodeId];
+    if (node) node.leafId = null; // the node and its stem stay
+    delete plant.leaves[leaf.id];
+    out.leaves++;
+  }
+  for (const p of Object.values(plant.pitchers)) {
+    if (pitcherDecline(plant, p, c) < 1) continue;
+    const t = plant.tendrils[p.tendrilId];
+    if (t) t.pitcherId = null; // the tendril stays on its leaf, bare
+    delete plant.pitchers[p.id];
+    out.pitchers++;
+  }
+  // die-back: a finished side shoot with no leaves and no shoots of its own is dropped whole
+  let again = true;
+  while (again) {
+    again = false;
+    for (const id of plant.vineOrder) {
+      const v = plant.vines[id];
+      if (v.kind === 'main' || v.active || !v.nodeIds.length) continue;
+      if (v.nodeIds.some((nid) => plant.nodes[nid].leafId || plant.nodes[nid].branchVineId)) continue;
+      for (const nid of v.nodeIds) delete plant.nodes[nid];
+      if (v.parentNodeId && plant.nodes[v.parentNodeId]) plant.nodes[v.parentNodeId].branchVineId = null;
+      delete plant.vines[id];
+      out.vines++;
+      again = true;
+    }
+    if (again) plant.vineOrder = plant.vineOrder.filter((id) => plant.vines[id]);
+  }
+  if (out.leaves || out.pitchers || out.vines) {
+    invalidateIndex(plant);
+    record(plant, { type: 'shed', removed: { vines: out.vines, leaves: out.leaves, pitchers: out.pitchers } });
+  }
+  return out;
 }
 
 /* ---------------------------------------------------------------- pruning */
@@ -450,6 +521,7 @@ export function advanceTime(plant: Plant, dt: number, solver: SolverConfig, grow
     plant.nextGrowthAt += dt;
   }
   plant.clock = end;
+  shedDead(plant);
   refreshDevelopment(plant);
   record(plant, { type: 'develop', dt });
   // keep the log compact: merge consecutive development ticks

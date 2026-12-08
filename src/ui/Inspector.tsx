@@ -48,6 +48,7 @@ export function Inspector({ plant, selectedId, kind, onChange, onFocus }: Props)
           ['Parent', l.nodeId],
           ['Age', age(l.bornAt)],
           ['Stage', `${l.stage} (${(l.growth * 100).toFixed(0)}%)`],
+          ['Life', !plant.ageing ? 'ageing is off' : plant.clock - l.bornAt >= l.lifespan ? 'dying back (unless its pitcher is kept)' : `${(l.lifespan - (plant.clock - l.bornAt)).toFixed(0)} plastochrons left`],
           ['Position', xy(l.base)],
           ['Rotation', deg(l.angle)],
           ['Depth', l.depth.toFixed(2)],
@@ -130,8 +131,20 @@ export function Inspector({ plant, selectedId, kind, onChange, onFocus }: Props)
             ['Facing', p.facing > 0 ? 'right' : 'left'],
             ['Girth / hook', `${p.shape.widthScale.toFixed(2)} / ${deg(p.shape.hookAngle)}`],
             ['Theme', p.theme ?? 'Natural / custom'],
+            ['Life', !plant.ageing ? 'ageing is off' : p.kept ? 'kept — never ages' : plant.clock - p.bornAt >= p.lifespan ? 'dying back' : `${Math.max(0, p.lifespan - (plant.clock - p.bornAt)).toFixed(0)} plastochrons left`],
           ]}
         />
+        <label className="toggle">
+          <input
+            type="checkbox"
+            checked={!!p.kept}
+            onChange={(e) => {
+              p.kept = e.target.checked;
+              onChange();
+            }}
+          />
+          <span>Keep this pitcher (it and its leaf never age)</span>
+        </label>
         <h4>Customise this pitcher</h4>
         <div className="themes">
           {THEME_NAMES.map((name) => (

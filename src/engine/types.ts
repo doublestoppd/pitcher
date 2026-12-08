@@ -7,8 +7,8 @@
  * Depth (z) runs from -1 (far background) to +1 (nearest the viewer).
  */
 
-export const DATA_FORMAT_VERSION = 2;
-export const GROWTH_ALGORITHM_VERSION = '0.5.0';
+export const DATA_FORMAT_VERSION = 3;
+export const GROWTH_ALGORITHM_VERSION = '0.6.0';
 
 export interface Vec {
   x: number;
@@ -177,6 +177,8 @@ export interface Leaf {
   hueShift: number;
   lightShift: number;
   bornAt: number;
+  /** Plastochrons this leaf lives before it starts to die back. Fixed at birth. */
+  lifespan: number;
   growth: number;
   stage: LeafStage;
   tendrilId: string | null;
@@ -244,11 +246,15 @@ export interface Pitcher {
   appearance: PitcherAppearance;
   theme: string | null;
   bornAt: number;
+  /** Plastochrons this pitcher lives before it starts to brown. Fixed at birth. */
+  lifespan: number;
+  /** Set by the player: a kept pitcher (and the leaf that carries it) never ages. */
+  kept?: boolean;
   dev: number;
   stage: PitcherStage;
 }
 
-export type GrowthEventType = 'extend' | 'branch' | 'basal' | 'develop' | 'prune' | 'support';
+export type GrowthEventType = 'extend' | 'branch' | 'basal' | 'develop' | 'prune' | 'support' | 'shed';
 
 export interface GrowthEvent {
   index: number;
@@ -307,6 +313,10 @@ export interface Plant {
   pitchers: Record<string, Pitcher>;
   history: GrowthEvent[];
   eventCounter: number;
+  /** Number of growth events so far. Seeds the random streams, so bookkeeping entries in the log cannot change how the plant grows. */
+  growthCounter: number;
+  /** When true, leaves and pitchers age, die and are shed, and bare side shoots die back. */
+  ageing: boolean;
   /** Next vine id number (ids are never reused, even after pruning). */
   vineCounter: number;
   /** New shoots the plant owes after pruning, and the cut vine they should prefer to sprout from. */
@@ -395,4 +405,9 @@ export const STEM_DURATION = 1;
 export const LEAF_DURATION = 2.6;
 export const PITCHER_DELAY = 1.1;
 export const PITCHER_DURATION = 5.5;
-export const PITCHER_LIFESPAN = 46;
+/** Mean plastochrons a pitcher lives after it forms, and how long it takes to brown, wither and drop. */
+export const PITCHER_LIFESPAN = 92;
+export const PITCHER_FADE = 12;
+/** Mean plastochrons a leaf lives, and how long it takes to yellow, curl and drop. */
+export const LEAF_LIFESPAN = 128;
+export const LEAF_FADE = 10;

@@ -117,7 +117,11 @@ describe('growth engine', () => {
 
   it('stays fast and mostly collision-free with 100+ pitchers', () => {
     const t0 = performance.now();
-    const p = growPlantTo(555, 150, DEFAULT_SOLVER, { pitcherChance: 0.95, branchingProbability: 0.15, vineLength: 60, maxVines: 12 });
+    // ageing off: this measures a plant holding 100+ pitchers at once
+    const p = createPlant(555, { pitcherChance: 0.95, branchingProbability: 0.15, vineLength: 60, maxVines: 12 }, DEFAULT_SOLVER);
+    p.ageing = false;
+    growNodes(p, 148, DEFAULT_SOLVER);
+    advanceTime(p, 8, DEFAULT_SOLVER, false);
     const ms = performance.now() - t0;
     const stats = plantStats(p);
     const col = countCollisions(p);

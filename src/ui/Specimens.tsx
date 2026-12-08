@@ -30,6 +30,7 @@ function specimen(id: string, family: PitcherFamily, morph: PitcherMorph, appear
     appearance,
     theme: null,
     bornAt: 0,
+    lifespan: 60,
     dev: 1,
     stage: 'mature',
   };

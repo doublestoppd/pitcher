@@ -6,6 +6,7 @@ A standalone laboratory for the procedural plant engine behind a virtual-pet gam
 ![Gallery](docs/gallery.png)
 ![Pitcher specimen sheet](docs/pitchers.png)
 ![Full-grown plant with a trellis and an arch](docs/supports.png)
+![An older plant: bare old stems, yellowing leaves, browning pitchers and fresh shoots](docs/ageing.png)
 
 ```bash
 npm install
@@ -32,6 +33,7 @@ npm run build:standalone   # rebuilds nepenthes-lab.html, a single self-containe
 - **Finite size.** Each vine is given its final length when it is born (the main vine's comes from the genome, side shoots are shorter) and stops for good when it reaches it. The plant also has a vine limit and a node allowance; when every vine is finished and no room is left it is full grown and growth events do nothing. Twelve test seeds finish at 67–150 nodes and 52–114 pitchers, between 510 and 1,480 px wide.
 - **Pruning.** Select a leaf (or its tendril or pitcher) to cut its vine just above that leaf, or select a side shoot to remove it whole. The lab shows what will be destroyed and asks for confirmation; the removed leaves, pitchers and side shoots are gone for good. Nothing that remains is altered, the cut vine never regrows from its end, and the freed length lets the plant start a new shoot — from just below the cut when it can, otherwise from the base. Cuts are recorded in the event log.
 - **Supports.** Stakes, trellis panels and arches can be added, resized and dragged sideways. A growing tip that comes within reach follows the nearest rail and does not sag while it is on one; existing stems never move. In the tests a stake takes a spreading vine from 375 px to 1,218 px tall.
+- **Life cycle.** Every leaf and pitcher is given a lifespan at birth. A pitcher browns, shrivels, closes its lid and drops, leaving its tendril bare; a leaf yellows, browns, sags, curls and drops, taking its tendril and pitcher with it. Stems stay, bare and woody. A side shoot that has lost every leaf and carries no shoots of its own dies back and is removed. The plant's allowance counts living leaves, so as old growth dies the plant starts new shoots on its own. Left alone for 1,500 plastochrons, five test seeds kept between 39 and 110 living leaves, never fewer than 11 pitchers, produced 484–731 pitchers each, and stayed under 1,600 px wide. A pitcher can be marked **Keep**: it and its leaf then never age. Ageing can be switched off per plant.
 - **Lab UI.** Seed and growth controls, genome sliders, solver weights, ten debug overlays, inspector, per-pitcher customisation with themes, gallery mode, pitcher specimen sheet, statistics, save/load, JSON/SVG/PNG export.
 
 ## Layout
@@ -100,11 +102,15 @@ These measurements lift the size limits (400-node vines, 40 vines) to see how fa
 - **Lighting is stylised.** Shadows are offset copies of each organ's own outline, not shadows cast onto the specific organs behind it, and they are hard-edged. Pitcher shadows ignore the pitcher's tilt.
 - **Vine sway is a lean, not a bend.** Each vine shears as a whole about its origin; stems do not flex along their length. With wind on, a 122-leaf plant measured 22 fps and a 32-leaf plant 36 fps in headless software rendering.
 - **Supports only steer stems.** Tendrils do not coil around them, pitchers and leaves are not kept clear of them (they are drawn behind the plant), and a vine is not tied on — it simply grows alongside while within reach. Dragging moves a support sideways only; height and width use the sliders.
-- **Pruning is permanent and not replayable.** The timeline cannot show organs that were pruned away, and although cuts are logged, rebuilding a plant from its seed and event log is not implemented. A full-grown plant has no pitcher turnover: without pruning nothing new ever appears.
+- **Pruning and shedding are permanent and not replayable.** The timeline cannot show organs that were pruned away or have died, and although cuts are logged, rebuilding a plant from its seed and event log is not implemented.
 - **A vine's length is fixed at its birth.** The vine-length slider affects vines started afterwards, not existing ones.
 - **Debug overlays are drawn at rest pose**, so with animation on they do not follow the sway.
 - **Performance is paint-bound.** See the stress test results above.
 - **Solver settings are not part of the plant's event log.** Reproducing a plant needs the same seed, genome edits, event sequence *and* solver settings; the save file stores the settings current at save time, not their history.
 - **Genome slider edits are not logged as events**, so a plant grown with mid-life genome changes can be saved and loaded exactly, but not regrown from its seed alone.
-- **Format migration** covers version 1 to 2 (tested with a synthetic version-1 file, not a file saved by an older build).
-- **Senescence** only browns pitchers; they do not wither or drop, and leaves never age.
+- **Format migration** covers versions 1 and 2 to 3 (tested with a synthetic version-1 file, not a file saved by an older build).
+- **Old plants get leggy unless pruned.** The main vine never dies back, and a bare side shoot stays as long as a living shoot grows from it, so bare stems accumulate (a test plant holds up to about 2.5 times its leaf allowance in nodes). Tidying that up is what pruning is for; nothing does it automatically.
+- **Pitcher numbers swing.** Organs born together die together, so a plant's first generation of pitchers fades over a short span before the replacements mature. In the long-run test the count dips to 11–24 between peaks.
+- **Dropped organs vanish.** They fade out on the plant; nothing falls or lies on the ground. One pitcher per leaf, as in the real plant: a leaf whose pitcher has dropped never makes another.
+- **Lifespans are fixed numbers, not care-driven.** Nothing yet shortens or extends a life (watering, feeding, light); that belongs to the game.
+- **Plants saved before this version load with ageing switched off**, so they do not suddenly shed; it can be turned on in the lab.

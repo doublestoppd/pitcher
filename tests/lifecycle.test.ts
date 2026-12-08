@@ -19,6 +19,7 @@ describe('finite size', () => {
     const rows: string[] = [];
     for (let seed = 1; seed <= 12; seed++) {
       const p = createPlant(seed, undefined, DEFAULT_SOLVER);
+      p.ageing = false;
       growNodes(p, 2000, DEFAULT_SOLVER);
       expect(isFullGrown(p)).toBe(true);
       expect(p.vineOrder.length).toBeLessThanOrEqual(p.genome.maxVines);
@@ -40,6 +41,7 @@ describe('finite size', () => {
 describe('pruning', () => {
   it('removes only what is beyond the cut and lets a new shoot grow', () => {
     const p = createPlant(7, undefined, DEFAULT_SOLVER);
+    p.ageing = false;
     growNodes(p, 2000, DEFAULT_SOLVER);
     const main = p.vines.v0;
     const keep = Math.floor(main.nodeIds.length / 2);
@@ -143,11 +145,17 @@ describe('save migration', () => {
     delete file.plant.pendingShoots;
     delete file.plant.regrowVineId;
     delete file.plant.scene.supports;
+    delete file.plant.ageing;
+    for (const l of Object.values(file.plant.leaves) as Array<Record<string, unknown>>) delete l.lifespan;
+    for (const q of Object.values(file.plant.pitchers) as Array<Record<string, unknown>>) delete q.lifespan;
     file.plant.scene.trellisX = 12;
     for (const v of Object.values(file.plant.vines) as Array<Record<string, unknown>>) delete v.maxNodes;
     const loaded = deserializePlant(JSON.stringify(file)).plant;
     expect(loaded.scene.supports).toEqual([expect.objectContaining({ kind: 'stake', x: 12 })]);
     expect(loaded.genome.vineLength).toBe(createGenome(9).vineLength);
+    expect(loaded.ageing).toBe(false); // an old plant is not suddenly made to shed
+    for (const l of Object.values(loaded.leaves)) expect(l.lifespan).toBeGreaterThan(90);
+    for (const q of Object.values(loaded.pitchers)) expect(q.lifespan).toBeGreaterThan(55);
     expect(loaded.genome.maxVines).toBeGreaterThanOrEqual(loaded.vineOrder.length);
     for (const id of loaded.vineOrder) expect(loaded.vines[id].maxNodes).toBeGreaterThanOrEqual(loaded.vines[id].nodeIds.length);
     growNodes(loaded, 5, DEFAULT_SOLVER); // still grows

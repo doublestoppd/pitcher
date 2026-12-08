@@ -1,5 +1,7 @@
 import { DATA_FORMAT_VERSION, DEFAULT_SOLVER } from './types';
 import { sizeLimitsFor } from './genome';
+import { rngFor } from './rng';
+import { LEAF_LIFESPAN, PITCHER_LIFESPAN } from './types';
 import type { Plant, SolverConfig } from './types';
 
 /** Versioned save file. The plant itself is plain JSON. */
@@ -49,6 +51,15 @@ function upgradeToV2(p: Plant): void {
   p.formatVersion = 2;
 }
 
+/** Version 2 -> 3: lifespans for leaves and pitchers. An older plant keeps what it has: ageing starts switched off. */
+function upgradeToV3(p: Plant): void {
+  if (typeof p.ageing !== 'boolean') p.ageing = false;
+  if (typeof p.growthCounter !== 'number') p.growthCounter = p.eventCounter;
+  for (const l of Object.values(p.leaves)) if (typeof l.lifespan !== 'number') l.lifespan = LEAF_LIFESPAN * rngFor(p.seed, l.id, 'life').range(0.75, 1.3);
+  for (const q of Object.values(p.pitchers)) if (typeof q.lifespan !== 'number') q.lifespan = PITCHER_LIFESPAN * rngFor(p.seed, q.id, 'life').range(0.65, 1.3);
+  p.formatVersion = 3;
+}
+
 /** Upgrade hook for older save formats. */
 function migrate(file: SaveFile): SaveFile {
   if (file.formatVersion > DATA_FORMAT_VERSION) {
@@ -67,6 +78,7 @@ export function deserializePlant(json: string): { plant: Plant; solver: SolverCo
   }
   if (typeof p.genome.stemZigzag !== 'number') p.genome.stemZigzag = 0; // added in algorithm 0.2.0
   upgradeToV2(p);
+  upgradeToV3(p);
   return { plant: p, solver: { ...DEFAULT_SOLVER, ...file.solver } };
 }
 

@@ -19,7 +19,9 @@ import { lidArt, pitcherPalette, pitcherStaticArt } from './pitcherArt';
  */
 
 export const SETTLED = -1;
-const FAR = 1e9;
+/** Age at which a settled organ is drawn: fully developed, long before any ageing starts. */
+const SETTLED_AGE = 14;
+const fadeOut = (decline: number): number | undefined => (decline > 0.82 ? Math.max(0, 1 - (decline - 0.82) / 0.18) : undefined);
 export const ACCENT = '#d2691e';
 const SHADOW = '#2c3322';
 
@@ -43,9 +45,9 @@ interface LeafProps {
 }
 
 export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected, look = DEFAULT_LOOK, lod = 0 }: LeafProps) {
-  const clock = clockKey === SETTLED ? FAR : clockKey;
+  const clock = clockKey === SETTLED ? leaf.bornAt + SETTLED_AGE : clockKey;
   const c = chainPose(plant, leaf, clock);
-  const colors = leafColors(plant.genome, leaf, clock - leaf.bornAt, look);
+  const colors = leafColors(plant.genome, leaf, clock - leaf.bornAt, look, c.leafDecline);
   const art = buildLeafArt(c.leafGeom, leaf, colors, c.tendrilWidths ? c.tendrilWidths[0] : 0.3);
   const ld = lightDir(look);
   const reach = (4.1 + 2.2 * leaf.depth) * Math.min(1.6, 0.4 + look.shadow * 0.6);
@@ -54,7 +56,7 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
   if (lod > 0) {
     // small on screen: flat lamina and midrib only (far fewer paths to paint)
     return (
-      <g data-oid={leaf.id} data-kind="leaf" data-anim={`leaf:${leaf.id}`} transform={leafTransform(c.base, c.leafRot)}>
+      <g data-oid={leaf.id} data-kind="leaf" data-anim={`leaf:${leaf.id}`} transform={leafTransform(c.base, c.leafRot)} opacity={fadeOut(c.leafDecline)}>
         {lod === 1 ? (
           <>
             <path d={art.far} fill={colors.far} />
@@ -69,7 +71,7 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
     );
   }
   return (
-    <g data-oid={leaf.id} data-kind="leaf" data-anim={`leaf:${leaf.id}`} transform={leafTransform(c.base, c.leafRot)}>
+    <g data-oid={leaf.id} data-kind="leaf" data-anim={`leaf:${leaf.id}`} transform={leafTransform(c.base, c.leafRot)} opacity={fadeOut(c.leafDecline)}>
       {leaf.depth > -0.5 && look.shadow > 0 && <path d={art.outline} fill={SHADOW} opacity={f2(Math.min(0.3, 0.1 * look.shadow))} transform={`translate(${f1(off.x)} ${f1(off.y)})`} />}
       <path d={art.far} fill={colors.far} />
       <path d={art.near} fill={colors.near} />
@@ -85,16 +87,17 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
 /* ---------------------------------------------------------------- tendril */
 
 export const TendrilView = memo(function TendrilView({ plant, leaf, clockKey, selected, look = DEFAULT_LOOK }: LeafProps) {
-  const clock = clockKey === SETTLED ? FAR : clockKey;
+  const clock = clockKey === SETTLED ? leaf.bornAt + SETTLED_AGE : clockKey;
   const c = chainPose(plant, leaf, clock);
   if (!c.tendril) return null;
-  const col = leafColors(plant.genome, leaf, clock - leaf.bornAt, look).midrib;
+  const col = leafColors(plant.genome, leaf, clock - leaf.bornAt, look, Math.max(c.leafDecline, c.pitcherDecline * 0.8)).midrib;
   return (
     <path
       data-oid={c.tendril.id}
       data-kind="tendril"
       data-anim={`tendril:${leaf.id}`}
       d={tendrilPath(c)}
+      opacity={fadeOut(c.leafDecline)}
       fill={col}
       stroke={selected ? ACCENT : darken(col, 0.3)}
       strokeWidth={selected ? 1.2 : 0.3}
@@ -111,7 +114,6 @@ interface PitcherProps {
   pitcher: Pitcher;
   appearance: PitcherAppearance;
   clockKey: number;
-  senescence: number;
   selected: boolean;
   uid: string;
   look?: Look;
@@ -236,11 +238,11 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
   );
 }
 
-export const PitcherView = memo(function PitcherView({ plant, leaf, pitcher, appearance, clockKey, senescence, selected, uid, look = DEFAULT_LOOK, lod = 0 }: PitcherProps) {
-  const clock = clockKey === SETTLED ? FAR : clockKey;
+export const PitcherView = memo(function PitcherView({ plant, leaf, pitcher, appearance, clockKey, selected, uid, look = DEFAULT_LOOK, lod = 0 }: PitcherProps) {
+  const clock = clockKey === SETTLED ? leaf.bornAt + SETTLED_AGE : clockKey;
   const c = chainPose(plant, leaf, clock);
   if (!c.matrix || !c.dev) return null;
-  const common = { 'data-oid': pitcher.id, 'data-kind': 'pitcher', 'data-anim': `pitcher:${leaf.id}`, transform: matToSvg(c.matrix) };
+  const common = { 'data-oid': pitcher.id, 'data-kind': 'pitcher', 'data-anim': `pitcher:${leaf.id}`, transform: matToSvg(c.matrix), opacity: fadeOut(c.pitcherDecline) };
 
   // Hand-drawn replacement path: an image asset is placed by its bounding box and anchors.
   const asset = getAsset(pitcher.assetId);
@@ -261,7 +263,7 @@ export const PitcherView = memo(function PitcherView({ plant, leaf, pitcher, app
         tendrilColor={plant.genome.tendrilColor}
         youth={c.dev.youth}
         lidOpen={c.dev.lid}
-        senescence={senescence}
+        senescence={Math.round(smoothstep(0, 0.6, c.pitcherDecline) * 20) / 20}
         selected={selected}
         gid={domId(uid, pitcher.id)}
         look={look}

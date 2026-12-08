@@ -3,10 +3,10 @@ import { flushSync } from 'react-dom';
 import { PAPER } from '../engine/color';
 import { matToSvg, smoothstep } from '../engine/geometry';
 import { matureLeaf } from '../engine/leafShape';
-import { NO_SWAY, chainPose } from '../engine/pose';
+import { NO_SWAY, chainPose, leafDecline, pitcherDecline } from '../engine/pose';
 import type { SolveDebug } from '../engine/solver';
 import { plantBounds } from '../engine/spatial';
-import { PITCHER_LIFESPAN, STEM_DURATION } from '../engine/types';
+import { STEM_DURATION } from '../engine/types';
 import type { Leaf, Plant, Vec } from '../engine/types';
 import { DebugOverlay, NO_DEBUG } from './DebugOverlay';
 import type { DebugFlags } from './DebugOverlay';
@@ -36,7 +36,6 @@ interface Props {
   animate?: boolean;
   showGrid?: boolean;
   interactive?: boolean;
-  senescence?: boolean;
   autoTrack?: boolean;
   look?: Look;
   /** Called while the player drags a support sideways. */
@@ -89,7 +88,7 @@ function chainBox(plant: Plant, leaf: Leaf): Box {
 const lodFor = (screenSize: number, simple: number, minimal: number): number => (screenSize < minimal ? 2 : screenSize < simple ? 1 : 0);
 
 export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(props, ref) {
-  const { plant, version, clock, uid, selectedId = null, onSelect, debug = NO_DEBUG, lastSolve = null, animate = false, showGrid = false, interactive = true, senescence = false, autoTrack = false, look = DEFAULT_LOOK, onMoveSupport, onFps } = props;
+  const { plant, version, clock, uid, selectedId = null, onSelect, debug = NO_DEBUG, lastSolve = null, animate = false, showGrid = false, interactive = true, autoTrack = false, look = DEFAULT_LOOK, onMoveSupport, onFps } = props;
   const lookRef = useRef(look);
   lookRef.current = look;
   const svgRef = useRef<SVGSVGElement>(null);
@@ -415,17 +414,22 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       }
     }
     const leafLod = view.all ? 0 : lodFor(leaf.length * leaf.lengthFactor * lodK, 34, 12);
-    const key = clock - leaf.bornAt > SETTLE_AGE ? SETTLED : clock;
+    const lt = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
+    const lp = lt?.pitcherId ? plant.pitchers[lt.pitcherId] : null;
+    const leafGone = leafDecline(plant, leaf, clock);
+    if (leafGone >= 1) continue; // dropped, waiting to be shed
+    const pitcherGone = lp ? pitcherDecline(plant, lp, clock) : 0;
+    // growing organs follow the exact clock, dying ones a coarser one, everything else is settled and never re-rendered
+    const key = clock - leaf.bornAt <= SETTLE_AGE ? clock : leafGone > 0 || pitcherGone > 0 ? Math.round(clock * 8) / 8 : SETTLED;
     items.push({ z: leaf.depth, el: <LeafView key={leaf.id} look={look} lod={leafLod} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === leaf.id} /> });
     const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
     if (!t || t.bornAt > clock) continue;
     items.push({ z: t.depth, el: <TendrilView key={t.id} look={look} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === t.id} /> });
     const p = t.pitcherId ? plant.pitchers[t.pitcherId] : null;
-    if (!p) continue;
-    const sen = senescence ? Math.round(smoothstep(PITCHER_LIFESPAN, PITCHER_LIFESPAN + 10, clock - p.bornAt) * 20) / 20 : 0;
+    if (!p || pitcherGone >= 1) continue;
     items.push({
       z: p.depth,
-      el: <PitcherView key={p.id} look={look} lod={view.all ? 0 : lodFor(p.size * lodK, 30, 10)} plant={plant} leaf={leaf} pitcher={p} appearance={p.appearance} clockKey={key} senescence={sen} selected={selectedId === p.id} uid={uid} />,
+      el: <PitcherView key={p.id} look={look} lod={view.all ? 0 : lodFor(p.size * lodK, 30, 10)} plant={plant} leaf={leaf} pitcher={p} appearance={p.appearance} clockKey={key} selected={selectedId === p.id} uid={uid} />,
     });
   }
   items.sort((a, b) => a.z - b.z);
