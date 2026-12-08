@@ -90,7 +90,9 @@ export function App() {
     const n = parseInt(seedText, 10);
     return Number.isFinite(n) ? Math.abs(n) : 0;
   };
-  const newPlant = (seed: number): void => replacePlant(createPlant(seed, undefined, solver));
+  /** When set, new plants use this mutation rate instead of the one their seed gives them. */
+  const [mutLock, setMutLock] = useState<number | null>(null);
+  const newPlant = (seed: number): void => replacePlant(createPlant(seed, mutLock === null ? undefined : { mutation: mutLock }, solver));
   const grow = (n: number): void => {
     const dbg = growNodes(plantRef.current, n, solverRef.current);
     if (dbg) setLastSolve(dbg);
@@ -413,6 +415,27 @@ export function App() {
                   </button>
                   <button onClick={() => newPlant(plant.seed)}>Reset to seedling</button>
                 </Row>
+                <Slider
+                  label="Mutation"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={g.mutation}
+                  onChange={(v) => {
+                    setMutLock(v);
+                    setGene('mutation', v);
+                  }}
+                  format={(v) => (v < 0.005 ? 'true to type' : v < 0.25 ? `${v.toFixed(2)} · sports` : v < 0.6 ? `${v.toFixed(2)} · mixed` : `${v.toFixed(2)} · wild`)}
+                />
+                <Row>
+                  <button onClick={regenerate}>Regrow with this mutation</button>
+                  <button disabled={mutLock === null} onClick={() => setMutLock(null)} title="New plants go back to the mutation rate their seed gives them">
+                    {mutLock === null ? 'Seed decides' : 'Unpin for new plants'}
+                  </button>
+                </Row>
+                <Note kind="future">
+                  Mutation is how readily a pitcher departs from the plant's own type: family, colours, pattern, ornaments and proportions. It applies to pitchers formed from now on; once you move the slider, new plants keep that value.
+                </Note>
                 <Row>
                   <button onClick={() => grow(1)}>Grow one node</button>
                   <button onClick={() => grow(batch)}>Grow {batch} nodes</button>
@@ -485,6 +508,7 @@ export function App() {
                   ))}
                   <Toggle label="Grid" checked={grid} onChange={setGrid} />
                   <Toggle label="Ambient animation" checked={animate} onChange={setAnimate} />
+                  <Toggle label="Scene backdrop" checked={look.backdrop} onChange={(v) => setLook((l) => ({ ...l, backdrop: v }))} />
                 </div>
                 <Slider label="Light direction" min={-70} max={70} step={1} value={look.lightAngle} onChange={(v) => setLook((l) => ({ ...l, lightAngle: v }))} format={(v) => (v < -2 ? `${(-v).toFixed(0)}° left` : v > 2 ? `${v.toFixed(0)}° right` : 'overhead')} />
                 <Slider label="Shadows" min={0} max={2.5} step={0.05} value={look.shadow} onChange={(v) => setLook((l) => ({ ...l, shadow: v }))} />

@@ -40,6 +40,26 @@ export interface PitcherStaticArt {
   /** Pattern drawn as strokes (stripes). */
   patternStroke: string;
   patternStrokeWidth: number;
+  /** Spikes along the outer edge of the peristome ('' when absent). */
+  teeth: string;
+  /** Fangs hanging from under the lid ('' when absent). */
+  fangs: string;
+  /** Bristles along the silhouette ('' when absent). */
+  hairs: string;
+  /** Core shadow on the side away from the light, indexed like `highlight`. */
+  shade: [string, string];
+  /** Reflected light just inside the shaded edge, indexed like `highlight`. */
+  bounce: [string, string];
+  /** Short bright glint, indexed like `highlight`. */
+  glint: [string, string];
+  /** The fluid seen dimly through the wall, and its surface line. */
+  liquid: string;
+  liquidLine: string;
+  /** Shadow the peristome casts on the body just below it. */
+  underRim: string;
+  /** x range of the body, for the volume gradient. */
+  left: number;
+  right: number;
   /** y range of the body, for gradients. */
   top: number;
   bottom: number;
@@ -114,11 +134,83 @@ function buildPattern(g: PitcherGeom, seed: number, id: string, pattern: Pattern
       stroke += smoothPath(pts.slice(0, cut), false, f3) + smoothPath(pts.slice(cut + 1), false, f3);
     }
   }
+  else if (pattern === 'tiger') {
+    // irregular bands running round the body
+    const count = Math.round(5 + density * 8);
+    width = 0.46 / count + 0.006;
+    for (let i = 0; i < count; i++) {
+      const s0 = 0.13 + (0.83 * (i + 0.5 + r.spread() * 0.3)) / count;
+      const wob = rand() * 6;
+      const amp = 0.012 + rand() * 0.02;
+      const pts: Vec[] = [];
+      for (let k = 0; k <= 12; k++) {
+        const f = -1.04 + (2.08 * k) / 12;
+        // bands sag toward the viewer, like rings seen from slightly above
+        pts.push(bodyPoint(g, s0 - 0.035 * (1 - f * f) + Math.sin(f * 5 + wob) * amp, f));
+      }
+      const cut = 2 + Math.floor(rand() * 9);
+      stroke += rand() < 0.55 ? smoothPath(pts, false, f3) : smoothPath(pts.slice(0, cut + 1), false, f3) + (cut < 10 ? smoothPath(pts.slice(cut + 2), false, f3) : '');
+    }
+  } else if (pattern === 'veined') {
+    // a net of dark veins: longitudinal strands joined by short cross-links
+    const count = Math.round(6 + density * 6);
+    width = 0.0065;
+    const fAt = (i: number, s: number, ph: number): number => -0.96 + (1.92 * i) / (count - 1) + Math.sin(s * 11 + ph) * 0.05;
+    const phases: number[] = [];
+    for (let i = 0; i < count; i++) phases.push(rand() * 6);
+    for (let i = 0; i < count; i++) {
+      const pts: Vec[] = [];
+      for (let k = 0; k <= 12; k++) {
+        const s = 0.1 + (0.87 * k) / 12;
+        pts.push(bodyPoint(g, s, fAt(i, s, phases[i])));
+      }
+      stroke += smoothPath(pts, false, f3);
+    }
+    const links = Math.round(count * (3 + density * 5));
+    for (let i = 0; i < links; i++) {
+      const a = Math.floor(rand() * (count - 1));
+      const s = 0.14 + rand() * 0.8;
+      const p0 = bodyPoint(g, s, fAt(a, s, phases[a]));
+      const s2 = s + r.spread() * 0.05;
+      const p1 = bodyPoint(g, s2, fAt(a + 1, s2, phases[a + 1]));
+      stroke += `M${f3(p0.x)} ${f3(p0.y)}L${f3(p1.x)} ${f3(p1.y)}`;
+    }
+  } else if (pattern === 'leopard') {
+    // open rosettes with a few solid dots between them
+    const count = Math.round(9 + density * 20);
+    width = 0.011;
+    for (let i = 0; i < count; i++) {
+      const p = bodyPoint(g, 0.14 + rand() * 0.82, r.spread() * 0.95);
+      stroke += blob(p, 0.02 + rand() * 0.022, 7, rand, 1.3);
+    }
+    for (let i = 0; i < count; i++) {
+      const p = bodyPoint(g, 0.12 + rand() * 0.84, r.spread());
+      fill += blob(p, 0.005 + rand() * 0.008, 5, rand);
+    }
+  } else if (pattern === 'dipped') {
+    // the lower part looks dipped in pigment, with an uneven tide line and a few splashes
+    const line = 0.3 + density * 0.32;
+    const wob = rand() * 6;
+    const edge = (f: number): number => line + Math.sin(f * 4 + wob) * 0.035 + Math.sin(f * 9 + wob * 2) * 0.018;
+    const pts: Vec[] = [];
+    for (let k = 0; k <= 10; k++) pts.push(bodyPoint(g, (edge(1.1) * k) / 10, 1.1));
+    for (let k = 1; k <= 14; k++) {
+      const f = 1.1 - (2.2 * k) / 14;
+      pts.push(bodyPoint(g, edge(f), f));
+    }
+    for (let k = 9; k >= 0; k--) pts.push(bodyPoint(g, (edge(-1.1) * k) / 10, -1.1));
+    fill += polyPath(pts, true, f3);
+    for (let i = 0; i < 16; i++) {
+      const f = r.spread();
+      fill += blob(bodyPoint(g, edge(f) + 0.02 + rand() * rand() * 0.22, f), 0.006 + rand() * 0.014, 5, rand, 1.6);
+    }
+  }
   return { fill, stroke, width };
 }
 
 export function pitcherStaticArt(p: Pitcher, seed: number): PitcherStaticArt {
-  const key = `${seed}|${p.id}|${p.appearance.pattern}|${p.appearance.patternDensity.toFixed(2)}`;
+  const sh = p.shape;
+  const key = `${seed}|${p.id}|${p.appearance.pattern}|${p.appearance.patternDensity.toFixed(2)}|${sh.family}|${sh.teeth}|${sh.fangs}|${sh.hairs}|${sh.rimWave}|${sh.neck}`;
   const hit = artCache.get(key);
   if (hit) return hit;
   const g = buildPitcherGeom(p.shape);
@@ -165,7 +257,7 @@ export function pitcherStaticArt(p: Pitcher, seed: number): PitcherStaticArt {
 
   const inner = ellipsePoints(m.c, m.e, m.p, m.a, m.b, 0, Math.PI * 2, 28);
   const outerAt = (th: number): Vec => {
-    const wave = flared ? 1 + 0.045 * Math.sin(th * 6 + 1) : 1;
+    const wave = 1 + 0.09 * (sh.rimWave ?? 0) * Math.sin(th * 6 + 1);
     // the rim is seen widest at the sides and the near edge; a flared rim also droops outward
     const ra = m.a + m.rim * wave;
     const near = Math.sin(th) > 0;
@@ -202,7 +294,7 @@ export function pitcherStaticArt(p: Pitcher, seed: number): PitcherStaticArt {
   );
   let veins = '';
   for (const f of [-0.74, -0.42, -0.12, 0.18, 0.48, 0.78]) veins += band(f + look.spread() * 0.06, 0.16, 0.95, 10);
-  const hipAt: Record<string, number> = { cylindrical: 0.47, bulbous: 0.66, hourglass: 0.56, flared: 0.62, funnel: 0 };
+  const hipAt: Record<string, number> = { cylindrical: 0.47, bulbous: 0.66, hourglass: 0.56, flared: 0.62, funnel: 0, globose: 0.8, trumpet: 0, slender: 0.36, saccate: 0.56 };
   let hip = '';
   if (hipAt[p.shape.family]) {
     const s = hipAt[p.shape.family];
@@ -221,7 +313,61 @@ export function pitcherStaticArt(p: Pitcher, seed: number): PitcherStaticArt {
   const shine = ellipsePoints(m.c, m.e, m.p, m.a + m.rim * 0.5, m.b + m.rim * 0.5, Math.PI * 0.55, Math.PI * 0.95, 8);
   const backWall = ellipsePoints({ x: m.c.x - m.p.x * m.b * 0.12, y: m.c.y - m.p.y * m.b * 0.12 }, m.e, m.p, m.a * 0.9, m.b * 0.8, Math.PI, Math.PI * 2, 14);
 
+  // ornaments
+  let teeth = '';
+  if (sh.teeth > 0) {
+    const count = 30;
+    for (let i = 0; i < count; i++) {
+      const th = ((i + 0.5) / count) * Math.PI * 2;
+      const near = Math.sin(th);
+      // longest at the sides and toward the back, where the rim climbs to the lid
+      const reach = sh.teeth * (0.022 + 0.034 * (0.5 - 0.5 * near)) * (0.8 + look.next() * 0.4);
+      const a = outerAt(th - 0.05);
+      const b = outerAt(th + 0.05);
+      const o = outerAt(th);
+      const dx = o.x - m.c.x;
+      const dy = o.y - m.c.y;
+      const dl = Math.hypot(dx, dy) || 1;
+      teeth += `M${f3(a.x)} ${f3(a.y)}L${f3(o.x + (dx / dl) * reach)} ${f3(o.y + (dy / dl) * reach + reach * 0.35)}L${f3(b.x)} ${f3(b.y)}Z`;
+    }
+  }
+  let fangs = '';
+  if (sh.fangs > 0) {
+    const reach = sh.fangs * (0.1 + m.a * 0.55);
+    for (const side of [-1, 1]) {
+      const root = { x: g.hinge.x + m.e.x * (0.02 + 0.012 * side) + m.p.x * 0.012 * side, y: g.hinge.y + m.e.y * (0.02 + 0.012 * side) + 0.012 };
+      const tip = { x: root.x + m.e.x * reach * 0.45 + side * 0.006, y: root.y + reach };
+      fangs += `M${f3(root.x - 0.014)} ${f3(root.y)}Q${f3(root.x + m.e.x * reach * 0.1 - 0.004)} ${f3(root.y + reach * 0.6)} ${f3(tip.x)} ${f3(tip.y)}Q${f3(root.x + m.e.x * reach * 0.3 + 0.008)} ${f3(root.y + reach * 0.5)} ${f3(root.x + 0.016)} ${f3(root.y)}Z`;
+    }
+  }
+  let hairs = '';
+  if (sh.hairs > 0) {
+    for (let i = 3; i < n - 1; i += 1) {
+      for (const side of [1, -1]) {
+        if (look.next() > 0.45 + sh.hairs * 0.5) continue;
+        const q = side > 0 ? g.front[i] : g.back[i];
+        const e = g.cross[i];
+        const l = (0.012 + 0.022 * sh.hairs) * (0.5 + look.next());
+        hairs += `M${f3(q.x)} ${f3(q.y)}l${f3(e.x * l * side + 0.003)} ${f3(e.y * l * side - l * 0.45)}`;
+      }
+    }
+  }
+  // fluid: the lower third, seen dimly through the wall
+  const li = Math.round(n * 0.36);
+  const sag = ellipsePoints(g.center[li], { x: g.front[li].x - g.center[li].x, y: g.front[li].y - g.center[li].y }, { x: -(g.front[li].y - g.center[li].y), y: g.front[li].x - g.center[li].x }, 1, 0.14, 0, Math.PI, 10);
+  const liquid = polyPath(g.front.slice(0, li + 1).concat(sag.slice(1, -1), g.back.slice(0, li + 1).reverse()), true, f3);
+  const liquidLine = smoothPath(sag, false, f3);
+  const ur0 = bodyPoint(g, 0.93, 0);
+  const ur1 = bodyPoint(g, 0.93, 1);
+  const underRim = smoothPath(ellipsePoints(ur0, { x: ur1.x - ur0.x, y: ur1.y - ur0.y }, { x: -(ur1.y - ur0.y), y: ur1.x - ur0.x }, 1.05, p.shape.mouthOpen * 0.9, 0, Math.PI, 12), false, f3);
+
   const pat = buildPattern(g, seed, p.id, p.appearance.pattern, p.appearance.patternDensity);
+  let left = Infinity;
+  let right = -Infinity;
+  for (const q of g.outline) {
+    if (q.x < left) left = q.x;
+    if (q.x > right) right = q.x;
+  }
   let top = Infinity;
   let bottom = -Infinity;
   for (const q of g.outline) {
@@ -248,6 +394,17 @@ export function pitcherStaticArt(p: Pitcher, seed: number): PitcherStaticArt {
     patternFill: pat.fill,
     patternStroke: pat.stroke,
     patternStrokeWidth: pat.width,
+    teeth,
+    fangs,
+    hairs,
+    shade: [band(0.6, 0.06, 0.97, 12), band(-0.6, 0.06, 0.97, 12)],
+    bounce: [band(0.9, 0.12, 0.9, 12), band(-0.9, 0.12, 0.9, 12)],
+    glint: [band(-0.46, 0.56, 0.72, 5), band(0.46, 0.56, 0.72, 5)],
+    liquid,
+    liquidLine,
+    underRim,
+    left,
+    right,
     top,
     bottom,
   };
@@ -258,6 +415,8 @@ export function pitcherStaticArt(p: Pitcher, seed: number): PitcherStaticArt {
 
 export interface LidArt {
   path: string;
+  /** Veins fanning out from the hinge. */
+  veins: string;
   keel: string;
   spur: string;
   specks: string;
@@ -270,10 +429,14 @@ export function lidArt(p: Pitcher, open: number, seed: number): LidArt {
   const angle = p.shape.lidOpenAngle * open;
   const dir = rotate(m.e, -angle);
   const q = { x: -dir.y, y: dir.x };
-  const length = (m.a * 2 + m.rim) * p.shape.lidSize;
-  const minor = (m.b * 1.1 + m.rim * 0.4) * (1 - open) + length * 0.33 * open;
-  // ovate: broadest a third of the way from the hinge, with a slightly heart-shaped base
-  const width = (t: number): number => minor * (Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(t, 0.62))), 0.7) + 0.2 * (1 - t) * (1 - t) * Math.min(1, t * 14));
+  const kind = p.shape.lidShape ?? 'ovate';
+  const length = (m.a * 2 + m.rim) * p.shape.lidSize * (kind === 'round' ? 0.9 : kind === 'narrow' ? 1.08 : 1);
+  const broad = kind === 'round' ? 0.47 : kind === 'narrow' ? 0.17 : kind === 'heart' ? 0.4 : 0.33;
+  const minor = (m.b * 1.1 + m.rim * 0.4) * (kind === 'narrow' ? 0.6 : 1) * (1 - open) + length * broad * open;
+  // ovate: broadest a third of the way from the hinge; round: near-circular; narrow: a strap; heart: deeply lobed at the hinge
+  const bias = kind === 'round' ? 0.95 : kind === 'heart' ? 0.5 : 0.62;
+  const lobes = kind === 'heart' ? 0.55 : kind === 'round' ? 0.1 : 0.2;
+  const width = (t: number): number => minor * (Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(t, bias))), kind === 'round' ? 0.55 : 0.7) + lobes * (1 - t) * (1 - t) * Math.min(1, t * 14));
   const at = (t: number, vv: number): Vec => {
     const w = width(t) * vv;
     return { x: g.hinge.x + dir.x * length * t + q.x * w, y: g.hinge.y + dir.y * length * t + q.y * w };
@@ -291,8 +454,18 @@ export function lidArt(p: Pitcher, open: number, seed: number): LidArt {
   }
   const tip = at(0.93, 0);
   const spurDir = rotate(m.e, Math.PI + 0.9);
+  let veins = '';
+  for (const vv of [-0.62, -0.3, 0.3, 0.62]) {
+    const pts: Vec[] = [];
+    for (let i = 0; i <= 6; i++) {
+      const t = 0.04 + 0.8 * (i / 6);
+      pts.push(at(t, vv * Math.min(1, t * 3.2)));
+    }
+    veins += smoothPath(pts, false, f3);
+  }
   return {
     path: smoothPath(upper.concat(lower.reverse()), true, f3),
+    veins,
     keel: `M${f3(g.hinge.x)} ${f3(g.hinge.y)}L${f3(tip.x)} ${f3(tip.y)}`,
     spur: `M${f3(g.hinge.x)} ${f3(g.hinge.y)}l${f3(spurDir.x * 0.05)} ${f3(spurDir.y * 0.05)}`,
     specks,

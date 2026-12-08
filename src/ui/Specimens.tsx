@@ -39,8 +39,8 @@ function specimen(id: string, family: PitcherFamily, morph: PitcherMorph, appear
 const CELL_W = 190;
 const CELL_H = 262;
 const SCALE = 150;
-const LOWER: PatternType[] = ['speckled', 'blotched', 'striped'];
-const UPPER: PatternType[] = ['flushed', 'none', 'speckled'];
+const LOWER: PatternType[] = ['speckled', 'blotched', 'striped', 'tiger', 'leopard', 'dipped', 'veined', 'flushed', 'none'];
+const UPPER: PatternType[] = ['flushed', 'none', 'speckled', 'veined', 'tiger', 'dipped', 'striped', 'leopard', 'blotched'];
 
 interface Cell {
   key: string;
@@ -60,23 +60,38 @@ export function Specimens() {
         const morph: PitcherMorph = i < 3 ? 'lower' : 'upper';
         const genome = createGenome(seed * 31 + row * 7 + i);
         const base = morph === 'lower' ? genome.lowerPitcher : genome.upperPitcher;
-        const pattern = morph === 'lower' ? LOWER[i] : UPPER[i - 3];
+        const pattern = morph === 'lower' ? LOWER[(i + row * 3) % LOWER.length] : UPPER[(i - 3 + row * 3) % UPPER.length];
         out.push({ key: `${family}-${i}`, col: i, row, dev: 1, label: `${morph} · ${pattern}`, pitcher: specimen(`spec.${seed}.${family}.${i}`, family, morph, { ...base, pattern }) });
       }
     });
     const g = createGenome(seed);
+    const R = FAMILIES.length;
+    const ORN: Array<[string, PitcherFamily, Partial<Pitcher['shape']>]> = [
+      ['toothed', 'saccate', { teeth: 1 }],
+      ['fanged', 'bulbous', { fangs: 1, lidShape: 'round' }],
+      ['bristly', 'cylindrical', { hairs: 1 }],
+      ['ruffled rim', 'hourglass', { rimWave: 1, rimWidth: 0.09 }],
+      ['long neck · heart lid', 'flared', { neck: 1, lidShape: 'heart' }],
+      ['strap lid · toothed', 'slender', { lidShape: 'narrow', teeth: 0.7, hairs: 0.5 }],
+    ];
+    ORN.forEach(([label, family, patch], i) => {
+      const base = createGenome(seed * 17 + i).lowerPitcher;
+      const sp = specimen(`spec.${seed}.orn.${i}`, family, 'lower', base);
+      sp.shape = { ...sp.shape, ...patch };
+      out.push({ key: `orn-${i}`, col: i, row: R, dev: 1, label, pitcher: sp });
+    });
     [0.2, 0.36, 0.5, 0.66, 0.82, 1].forEach((dev, i) => {
-      out.push({ key: `dev-${i}`, col: i, row: 5, dev, label: `${pitcherDevPose(dev).stage} · ${(dev * 100).toFixed(0)}%`, pitcher: specimen(`spec.${seed}.dev`, g.lowerFamily, 'lower', g.lowerPitcher) });
+      out.push({ key: `dev-${i}`, col: i, row: R + 1, dev, label: `${pitcherDevPose(dev).stage} · ${(dev * 100).toFixed(0)}%`, pitcher: specimen(`spec.${seed}.dev`, g.lowerFamily, 'lower', g.lowerPitcher) });
     });
     Object.entries(PITCHER_THEMES).forEach(([name, look], i) => {
       const family = FAMILIES[i % FAMILIES.length];
-      out.push({ key: `theme-${name}`, col: i % 6, row: 6 + Math.floor(i / 6), dev: 1, label: `${name} · ${family}`, pitcher: specimen(`spec.${seed}.theme.${i}`, family, family === 'funnel' ? 'upper' : 'lower', look) });
+      out.push({ key: `theme-${name}`, col: i % 6, row: R + 2 + Math.floor(i / 6), dev: 1, label: `${name} · ${family}`, pitcher: specimen(`spec.${seed}.theme.${i}`, family, family === 'funnel' ? 'upper' : 'lower', look) });
     });
     return out;
   }, [seed]);
 
-  const rows = 8;
-  const rowLabels = [...FAMILIES.map((f) => PITCHER_FAMILIES[f].label), 'Development', 'Themes', ''];
+  const rows = FAMILIES.length + 4;
+  const rowLabels = [...FAMILIES.map((f) => PITCHER_FAMILIES[f].label), 'Ornaments', 'Development', 'Themes', ''];
   const width = CELL_W * 6 + 150;
   const height = CELL_H * rows + 20;
   const tendril = createGenome(seed).tendrilColor;

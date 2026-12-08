@@ -8,12 +8,13 @@ import type { SolveDebug } from '../engine/solver';
 import { plantBounds } from '../engine/spatial';
 import { STEM_DURATION } from '../engine/types';
 import type { Leaf, Plant, Vec } from '../engine/types';
+import { Vignette, WorldBackdrop, wallStyle } from './Backdrop';
 import { DebugOverlay, NO_DEBUG } from './DebugOverlay';
 import type { DebugFlags } from './DebugOverlay';
 import { swayFor } from './animation';
 import { DEFAULT_LOOK, gustAt, vineSwayMatrices } from './look';
 import type { Look } from './look';
-import { LeafView, PitcherView, PotView, SETTLED, TendrilView, VineView, leafTransform, tendrilPath } from './views';
+import { LeafShadeDefs, LeafView, PitcherView, PotView, SETTLED, TendrilView, VineView, leafTransform, tendrilPath } from './views';
 
 export interface SceneHandle {
   fit(): void;
@@ -421,7 +422,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     const pitcherGone = lp ? pitcherDecline(plant, lp, clock) : 0;
     // growing organs follow the exact clock, dying ones a coarser one, everything else is settled and never re-rendered
     const key = clock - leaf.bornAt <= SETTLE_AGE ? clock : leafGone > 0 || pitcherGone > 0 ? Math.round(clock * 8) / 8 : SETTLED;
-    items.push({ z: leaf.depth, el: <LeafView key={leaf.id} look={look} lod={leafLod} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === leaf.id} /> });
+    items.push({ z: leaf.depth, el: <LeafView key={leaf.id} shadeId={`${uid}-ls`} look={look} lod={leafLod} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === leaf.id} /> });
     const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
     if (!t || t.bornAt > clock) continue;
     items.push({ z: t.depth, el: <TendrilView key={t.id} look={look} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === t.id} /> });
@@ -455,17 +456,21 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   }
 
   return (
-    <svg ref={svgRef} className="scene" data-culled={culled} style={{ touchAction: 'none', background: PAPER, cursor: interactive ? 'grab' : 'default' }} width="100%" height="100%">
-      <defs>
-        <radialGradient id={`${uid}-vig`} cx="0.5" cy="0.45" r="0.75">
-          <stop offset="0.55" stopColor="#f7f3e9" stopOpacity="0" />
-          <stop offset="1" stopColor="#d8cfba" stopOpacity="0.55" />
-        </radialGradient>
-      </defs>
-      <rect data-role="screen" width="100%" height="100%" fill={`url(#${uid}-vig)`} pointerEvents="none" />
+    <svg ref={svgRef} className="scene" data-culled={culled} style={{ touchAction: 'none', ...(look.backdrop ? wallStyle(look) : { background: PAPER }), cursor: interactive ? 'grab' : 'default' }} width="100%" height="100%">
+      {!look.backdrop && (
+        <defs>
+          <radialGradient id={`${uid}-vig`} cx="0.5" cy="0.45" r="0.75">
+            <stop offset="0.55" stopColor="#f7f3e9" stopOpacity="0" />
+            <stop offset="1" stopColor="#d8cfba" stopOpacity="0.55" />
+          </radialGradient>
+        </defs>
+      )}
+      {!look.backdrop && <Vignette uid={uid} />}
       <g ref={worldRef} data-role="world">
+        <LeafShadeDefs id={`${uid}-ls`} />
+        {look.backdrop && <WorldBackdrop plant={plant} uid={uid} look={look} groundY={plant.scene.groundY} />}
         {grid}
-        <PotView plant={plant} uid={uid} scene={plant.scene} />
+        <PotView plant={plant} uid={uid} scene={plant.scene} look={look} />
         {items.map((i) => i.el)}
         <DebugOverlay plant={plant} flags={debug} lastSolve={lastSolve} clock={clock} version={version} />
       </g>

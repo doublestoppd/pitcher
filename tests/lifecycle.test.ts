@@ -162,3 +162,35 @@ describe('save migration', () => {
     expect(Object.keys(loaded.nodes).length).toBeGreaterThan(Object.keys(p.nodes).length);
   });
 });
+
+describe('mutation', () => {
+  const families = (mutation: number): Set<string> => {
+    const p = growPlantTo(21, 60, DEFAULT_SOLVER, { mutation, vineLength: 40, maxVines: 8 }, 0);
+    return new Set(Object.values(p.pitchers).map((q) => q.shape.family));
+  };
+  it('a plant with no mutation keeps to its two families', () => {
+    expect(families(0).size).toBeLessThanOrEqual(2);
+  });
+  it('a high mutation rate gives one plant many different pitchers, deterministically', () => {
+    const a = growPlantTo(21, 60, DEFAULT_SOLVER, { mutation: 0.9, vineLength: 40, maxVines: 8 }, 0);
+    const b = growPlantTo(21, 60, DEFAULT_SOLVER, { mutation: 0.9, vineLength: 40, maxVines: 8 }, 0);
+    expect(JSON.stringify(a.pitchers)).toBe(JSON.stringify(b.pitchers));
+    const ps = Object.values(a.pitchers);
+    expect(new Set(ps.map((q) => q.shape.family)).size).toBeGreaterThanOrEqual(5);
+    expect(new Set(ps.map((q) => q.appearance.pattern)).size).toBeGreaterThanOrEqual(4);
+    expect(ps.some((q) => q.shape.teeth > 0 || q.shape.fangs > 0 || q.shape.hairs > 0)).toBe(true);
+  });
+  it('a version 3 save gains ornaments and stays true to type', () => {
+    const p = growPlantTo(5, 20, DEFAULT_SOLVER, undefined, 0);
+    const old = JSON.parse(serializePlant(p, DEFAULT_SOLVER));
+    old.formatVersion = 3;
+    old.plant.formatVersion = 3;
+    delete old.plant.genome.mutation;
+    delete old.plant.genome.ornaments;
+    for (const q of Object.values(old.plant.pitchers) as Array<Record<string, Record<string, unknown>>>) for (const k of ['teeth', 'fangs', 'hairs', 'rimWave', 'neck', 'lidShape']) delete q.shape[k];
+    const back = deserializePlant(JSON.stringify(old)).plant;
+    expect(back.genome.mutation).toBe(0);
+    expect(back.formatVersion).toBe(4);
+    expect(Object.values(back.pitchers).every((q) => q.shape.teeth === 0 && q.shape.lidShape === 'ovate')).toBe(true);
+  });
+});

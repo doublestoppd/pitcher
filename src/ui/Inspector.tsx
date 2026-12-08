@@ -128,6 +128,10 @@ export function Inspector({ plant, selectedId, kind, onChange, onFocus }: Props)
             ['Depth', p.depth.toFixed(2)],
             ['Dimensions', `${n1(p.size * asset.bbox.w)} × ${n1(p.size * asset.bbox.h)}`],
             ['Asset', `${p.assetId} — ${PITCHER_FAMILIES[p.shape.family].label}`],
+            [
+              'Ornaments',
+              [p.shape.teeth > 0 && 'teeth', p.shape.fangs > 0 && 'fangs', p.shape.hairs > 0 && 'bristles', p.shape.rimWave > 0 && 'ruffled rim', p.shape.neck > 0 && 'long neck', `${p.shape.lidShape} lid`].filter(Boolean).join(', '),
+            ],
             ['Facing', p.facing > 0 ? 'right' : 'left'],
             ['Girth / hook', `${p.shape.widthScale.toFixed(2)} / ${deg(p.shape.hookAngle)}`],
             ['Theme', p.theme ?? 'Natural / custom'],

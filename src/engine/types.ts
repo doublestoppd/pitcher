@@ -7,8 +7,8 @@
  * Depth (z) runs from -1 (far background) to +1 (nearest the viewer).
  */
 
-export const DATA_FORMAT_VERSION = 3;
-export const GROWTH_ALGORITHM_VERSION = '0.6.0';
+export const DATA_FORMAT_VERSION = 4;
+export const GROWTH_ALGORITHM_VERSION = '0.7.0';
 
 export interface Vec {
   x: number;
@@ -16,9 +16,25 @@ export interface Vec {
 }
 
 export type GrowthHabit = 'upright' | 'arching' | 'climbing' | 'spreading' | 'trailing';
-export type PitcherFamily = 'cylindrical' | 'bulbous' | 'hourglass' | 'flared' | 'funnel';
+export type PitcherFamily = 'cylindrical' | 'bulbous' | 'hourglass' | 'flared' | 'funnel' | 'globose' | 'trumpet' | 'slender' | 'saccate';
 export type PitcherMorph = 'lower' | 'upper';
-export type PatternType = 'none' | 'speckled' | 'blotched' | 'striped' | 'flushed';
+export type PatternType = 'none' | 'speckled' | 'blotched' | 'striped' | 'flushed' | 'tiger' | 'veined' | 'leopard' | 'dipped';
+export type LidShape = 'ovate' | 'round' | 'narrow' | 'heart';
+
+/** Ornaments a pitcher can carry on top of its family shape. All amounts are 0..1 (0 = absent). */
+export interface PitcherOrnaments {
+  /** Spikes along the outer edge of the peristome. */
+  teeth: number;
+  /** A pair of fangs hanging under the lid. */
+  fangs: number;
+  /** Bristles along the silhouette. */
+  hairs: number;
+  /** Ruffling of the peristome edge. */
+  rimWave: number;
+  /** Extra height of the neck that carries the lid. */
+  neck: number;
+  lidShape: LidShape;
+}
 export type LeafTemplateId = 'lanceolate' | 'oblong' | 'spathulate' | 'elliptic';
 
 export type PlantStage = 'seedling' | 'rosette' | 'climbing' | 'mature';
@@ -100,6 +116,10 @@ export interface Genome {
   tendrilColor: string;
   lowerPitcher: PitcherAppearance;
   upperPitcher: PitcherAppearance;
+  /** Ornaments typical of this plant's pitchers. */
+  ornaments: PitcherOrnaments;
+  /** 0..1: how readily individual pitchers depart from the plant's own type (shape, colour, pattern, ornaments). */
+  mutation: number;
 }
 
 export interface Vine {
@@ -223,6 +243,12 @@ export interface PitcherShapeParams {
   lidSize: number;
   lidOpenAngle: number;
   wingWidth: number;
+  teeth: number;
+  fangs: number;
+  hairs: number;
+  rimWave: number;
+  neck: number;
+  lidShape: LidShape;
 }
 
 export interface Pitcher {

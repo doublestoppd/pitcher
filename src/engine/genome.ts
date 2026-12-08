@@ -1,17 +1,21 @@
 import { adjust, hsl, mix } from './color';
 import { Rng, rngFor } from './rng';
-import type { Genome, GrowthHabit, LeafTemplateId, PatternType, PitcherAppearance, PitcherFamily } from './types';
+import type { Genome, GrowthHabit, LeafTemplateId, LidShape, PatternType, PitcherAppearance, PitcherFamily, PitcherOrnaments } from './types';
 
 export const HABITS: GrowthHabit[] = ['upright', 'arching', 'climbing', 'spreading', 'trailing'];
-export const FAMILIES: PitcherFamily[] = ['cylindrical', 'bulbous', 'hourglass', 'flared', 'funnel'];
-export const PATTERNS: PatternType[] = ['none', 'speckled', 'blotched', 'striped', 'flushed'];
+export const FAMILIES: PitcherFamily[] = ['cylindrical', 'bulbous', 'hourglass', 'flared', 'funnel', 'globose', 'trumpet', 'slender', 'saccate'];
+export const PATTERNS: PatternType[] = ['none', 'speckled', 'blotched', 'striped', 'flushed', 'tiger', 'veined', 'leopard', 'dipped'];
+export const LID_SHAPES: LidShape[] = ['ovate', 'round', 'narrow', 'heart'];
 export const LEAF_TEMPLATES: LeafTemplateId[] = ['lanceolate', 'oblong', 'spathulate', 'elliptic'];
 
 const GOLDEN_ANGLE = 2.39996;
 
-function pitcherPalette(rng: Rng): PitcherAppearance {
-  // A restrained set of naturalistic schemes: green, olive-yellow, rust, maroon, rose.
-  const scheme = rng.weighted(['green', 'olive', 'rust', 'maroon', 'rose', 'cream'] as const, [3, 2, 3, 2.5, 1.5, 1.2]);
+/** A fresh natural colour scheme and pattern. */
+export function randomAppearance(rng: Rng): PitcherAppearance {
+  const scheme = rng.weighted(
+    ['green', 'olive', 'rust', 'maroon', 'rose', 'cream', 'black', 'gold', 'peach', 'porcelain', 'lime', 'violet'] as const,
+    [3, 2, 3, 2.5, 1.5, 1.2, 1.1, 1.1, 1.2, 0.9, 1.2, 0.8],
+  );
   const j = (): number => rng.spread();
   let body: string;
   let secondary: string;
@@ -42,6 +46,36 @@ function pitcherPalette(rng: Rng): PitcherAppearance {
       secondary = hsl(340 + j() * 8, 0.5, 0.36);
       rim = hsl(354 + j() * 8, 0.52, 0.44);
       break;
+    case 'black':
+      body = hsl(335 + j() * 14, 0.3, 0.19);
+      secondary = hsl(350 + j() * 10, 0.45, 0.1);
+      rim = hsl(346 + j() * 12, 0.42, 0.26);
+      break;
+    case 'gold':
+      body = hsl(47 + j() * 6, 0.62, 0.56);
+      secondary = hsl(18 + j() * 10, 0.6, 0.4);
+      rim = hsl(30 + j() * 10, 0.66, 0.46);
+      break;
+    case 'peach':
+      body = hsl(24 + j() * 8, 0.6, 0.66);
+      secondary = hsl(356 + j() * 10, 0.55, 0.44);
+      rim = hsl(6 + j() * 10, 0.6, 0.5);
+      break;
+    case 'porcelain':
+      body = hsl(50 + j() * 16, 0.26, 0.85);
+      secondary = hsl(352 + j() * 10, 0.6, 0.44);
+      rim = hsl(354 + j() * 8, 0.62, 0.42);
+      break;
+    case 'lime':
+      body = hsl(72 + j() * 8, 0.56, 0.58);
+      secondary = hsl(350 + j() * 12, 0.56, 0.36);
+      rim = hsl(352 + j() * 10, 0.6, 0.38);
+      break;
+    case 'violet':
+      body = hsl(312 + j() * 14, 0.28, 0.4);
+      secondary = hsl(280 + j() * 14, 0.36, 0.2);
+      rim = hsl(330 + j() * 12, 0.44, 0.5);
+      break;
     default:
       body = hsl(64 + j() * 10, 0.36, 0.72);
       secondary = hsl(352 + j() * 10, 0.46, 0.42);
@@ -52,8 +86,20 @@ function pitcherPalette(rng: Rng): PitcherAppearance {
     secondary,
     rim,
     lid: mix(body, secondary, 0.25 + rng.next() * 0.2),
-    pattern: rng.weighted(PATTERNS, [0.6, 3.2, 2.2, 1.4, 1.6]),
+    pattern: rng.weighted(PATTERNS, [0.6, 3.2, 2.2, 1.4, 1.6, 1.3, 1.1, 1.2, 1.1]),
     patternDensity: rng.range(0.3, 0.8),
+  };
+}
+
+/** A fresh set of ornaments; most pitchers carry none or one. `rate` scales how often each appears. */
+export function randomOrnaments(rng: Rng, rate = 1): PitcherOrnaments {
+  return {
+    teeth: rng.chance(0.14 * rate) ? rng.range(0.45, 1) : 0,
+    fangs: rng.chance(0.1 * rate) ? rng.range(0.5, 1) : 0,
+    hairs: rng.chance(0.22 * rate) ? rng.range(0.35, 1) : 0,
+    rimWave: rng.chance(0.25 * rate) ? rng.range(0.3, 1) : 0,
+    neck: rng.chance(0.2 * rate) ? rng.range(0.3, 1) : 0,
+    lidShape: rng.weighted(LID_SHAPES, [5, 1.6, 1.6, 1.4]),
   };
 }
 
@@ -79,10 +125,10 @@ export function createGenome(seed: number): Genome {
   const leafYoungColor = bronze
     ? hsl(r.range(22, 48), r.range(0.36, 0.48), r.range(0.44, 0.52))
     : hsl(leafHue - r.range(18, 30), r.range(0.38, 0.5), r.range(0.52, 0.6));
-  const lowerPitcher = pitcherPalette(r);
+  const lowerPitcher = randomAppearance(r);
   const alternate = r.chance(0.35);
-  const lowerFamily = r.weighted<PitcherFamily>(['cylindrical', 'bulbous', 'hourglass', 'flared'], [2, 3, 2.5, 2]);
-  const upperFamily = r.weighted<PitcherFamily>(['funnel', 'cylindrical', 'hourglass'], [5, 1.5, 1.5]);
+  const lowerFamily = r.weighted<PitcherFamily>(['cylindrical', 'bulbous', 'hourglass', 'flared', 'globose', 'saccate', 'slender'], [2, 3, 2.5, 2, 1.3, 1.5, 1]);
+  const upperFamily = r.weighted<PitcherFamily>(['funnel', 'cylindrical', 'hourglass', 'trumpet', 'slender'], [5, 1.5, 1.5, 1.6, 1.4]);
   const leafLength = r.range(96, 150);
 
   const limits = sizeLimitsFor(habit, seed);
@@ -122,7 +168,15 @@ export function createGenome(seed: number): Genome {
     tendrilColor: mix(leafYoungColor, hsl(leafHue - 20, 0.4, 0.55), 0.5),
     lowerPitcher,
     upperPitcher: upperFrom(lowerPitcher, r),
+    ornaments: randomOrnaments(rngFor(seed, 'ornaments')),
+    mutation: mutationFor(seed),
   };
+}
+
+/** Most plants are fairly true to type; about one in eight is a sport-prone plant. */
+export function mutationFor(seed: number): number {
+  const r = rngFor(seed, 'mutation');
+  return Math.round((r.chance(0.12) ? r.range(0.35, 0.7) : r.range(0, 0.16)) * 100) / 100;
 }
 
 /** Size limits by habit: how long the main vine gets and how many vines the plant carries. */
@@ -160,6 +214,7 @@ export const GENOME_CONTROLS: GenomeControl[] = [
   { key: 'pitcherSize', label: 'Pitcher size', min: 30, max: 120, step: 1 },
   { key: 'pitcherGirth', label: 'Pitcher girth', min: 0.7, max: 1.4, step: 0.01 },
   { key: 'pitcherChance', label: 'Pitcher frequency', min: 0, max: 1, step: 0.01 },
+  { key: 'mutation', label: 'Mutation (pitcher variety)', min: 0, max: 1, step: 0.01 },
   { key: 'branchingProbability', label: 'Branching frequency', min: 0, max: 0.4, step: 0.01 },
   { key: 'basalProbability', label: 'Basal shoot frequency', min: 0, max: 0.25, step: 0.01 },
   { key: 'vineLength', label: 'Vine length (new vines)', min: 8, max: 90, step: 1 },

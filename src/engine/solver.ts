@@ -1,4 +1,5 @@
-import { adjust } from './color';
+import { adjust, mix } from './color';
+import { FAMILIES, PATTERNS, randomAppearance, randomOrnaments } from './genome';
 import { add, angleDiff, clamp, fromAngle, lerp, lerpAngle, smoothstep, wrapAngle } from './geometry';
 import { matureLeaf } from './leafShape';
 import { PITCHER_FAMILIES } from './pitcherShape';
@@ -181,23 +182,60 @@ interface PitcherIdentity {
 function pitcherIdentity(plant: Plant, pitcherId: string, ontogeny: number): PitcherIdentity {
   const g = plant.genome;
   const r = rngFor(plant.seed, pitcherId, 'identity');
+  // Mutation has its own stream, so a plant with mutation 0 is exactly the plant it always was.
+  const mu = clamp(g.mutation ?? 0);
+  const m = rngFor(plant.seed, pitcherId, 'mutation');
+  const hit = (weight = 1): boolean => mu > 0 && m.chance(mu * weight);
   const morph = ontogeny >= g.upperTransition ? 'upper' : 'lower';
-  const family = morph === 'lower' ? g.lowerFamily : g.upperFamily;
+  let family = morph === 'lower' ? g.lowerFamily : g.upperFamily;
+  if (hit(0.85)) family = m.pick(FAMILIES);
   const fam = PITCHER_FAMILIES[family];
-  const base = morph === 'lower' ? g.lowerPitcher : g.upperPitcher;
+  let base = morph === 'lower' ? g.lowerPitcher : g.upperPitcher;
+  if (hit()) {
+    // a sport: anything from a tinted version of the plant's own colours to an unrelated scheme
+    const other = randomAppearance(m);
+    const t = clamp(m.range(0.25, 0.7) + mu * 0.5);
+    base = {
+      body: mix(base.body, other.body, t),
+      secondary: mix(base.secondary, other.secondary, t),
+      rim: mix(base.rim, other.rim, t),
+      lid: mix(base.lid, other.lid, t),
+      pattern: base.pattern,
+      patternDensity: base.patternDensity,
+    };
+  }
+  if (hit()) base = { ...base, pattern: m.pick(PATTERNS), patternDensity: m.range(0.25, 0.95) };
+  const orn = { ...g.ornaments };
+  if (hit(0.7)) {
+    const o = randomOrnaments(m, 1.6 + mu * 2);
+    if (m.chance(0.5)) orn.teeth = o.teeth;
+    if (m.chance(0.5)) orn.fangs = o.fangs;
+    if (m.chance(0.5)) orn.hairs = o.hairs;
+    if (m.chance(0.5)) orn.rimWave = o.rimWave;
+    if (m.chance(0.5)) orn.neck = o.neck;
+    orn.lidShape = o.lidShape;
+  }
+  // proportions drift further from type as mutation rises
+  const wild = 1 + mu * 3.2;
   const shape: PitcherShapeParams = {
     family,
     morph,
-    widthScale: g.pitcherGirth * (1 + 0.09 * r.spread()),
-    bellyShift: 0.05 * r.spread(),
+    widthScale: g.pitcherGirth * clamp(1 + 0.09 * wild * r.spread(), 0.62, 1.5),
+    bellyShift: clamp(0.05 * wild * r.spread(), -0.16, 0.16),
     mouthTilt: fam.mouthTilt * (1 + 0.2 * r.spread()),
     mouthOpen: fam.mouthOpen * (1 + 0.12 * r.spread()),
     hookAngle: (morph === 'lower' ? 1.3 : 1.55) + r.next() * 0.45,
     hookLength: fam.hookLength * (1 + 0.15 * r.spread()),
-    rimWidth: fam.rimWidth * (1 + 0.22 * r.spread()),
-    lidSize: fam.lidSize * (1 + 0.08 * r.spread()),
+    rimWidth: fam.rimWidth * clamp(1 + 0.22 * r.spread() + (hit(0.6) ? m.range(-0.3, 1.1) : 0), 0.5, 2.4),
+    lidSize: fam.lidSize * clamp(1 + 0.08 * wild * r.spread(), 0.6, 1.35),
     lidOpenAngle: r.range(0.6, 1.0),
-    wingWidth: morph === 'lower' ? r.range(0.022, 0.042) : 0,
+    wingWidth: morph === 'lower' ? r.range(0.022, 0.042) * (hit(0.5) ? m.range(0.3, 2) : 1) : 0,
+    teeth: orn.teeth,
+    fangs: orn.fangs,
+    hairs: orn.hairs,
+    rimWave: Math.max(orn.rimWave, family === 'flared' ? 0.5 : 0),
+    neck: orn.neck,
+    lidShape: orn.lidShape,
   };
   const appearance: PitcherAppearance = {
     body: adjust(base.body, r.spread() * 6, r.spread() * 0.04, r.spread() * 0.045),
@@ -208,7 +246,11 @@ function pitcherIdentity(plant: Plant, pitcherId: string, ontogeny: number): Pit
     patternDensity: clamp(base.patternDensity + r.spread() * 0.15, 0.05, 1),
   };
   const size =
-    g.pitcherSize * fam.stature * lerp(0.42, 1, smoothstep(1, g.juvenileNodes + 4, ontogeny)) * (1 + 0.1 * r.spread());
+    g.pitcherSize *
+    fam.stature *
+    lerp(0.42, 1, smoothstep(1, g.juvenileNodes + 4, ontogeny)) *
+    (1 + 0.1 * r.spread()) *
+    (hit(0.8) ? m.range(0.68, 1.3) : 1);
   return { morph, assetId: `pitcher:${family}:${morph}`, shape, appearance, size, coil: morph === 'upper' && r.chance(g.tendrilCoil) };
 }
 

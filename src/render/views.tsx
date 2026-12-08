@@ -4,6 +4,7 @@ import { darken, depthTint, lighten, mix } from '../engine/color';
 import { add, cubic, f1, f2, fromAngle, matToSvg, polyPath, ribbonOutline, ribbonPath, rotate, smoothstep } from '../engine/geometry';
 
 import { chainPose, stemRadius, vineSegmentsAt } from '../engine/pose';
+import { rngFor } from '../engine/rng';
 import { supportRails } from '../engine/supports';
 import type { ChainPose } from '../engine/pose';
 import type { Leaf, Pitcher, PitcherAppearance, Plant, Vec, Vine } from '../engine/types';
@@ -42,9 +43,11 @@ interface LeafProps {
   look?: Look;
   /** Level of detail: 0 full, 1 simplified (small on screen), 2 minimal (tiny). */
   lod?: number;
+  /** Id of the scene's shared leaf-shading gradient. */
+  shadeId?: string;
 }
 
-export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected, look = DEFAULT_LOOK, lod = 0 }: LeafProps) {
+export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected, look = DEFAULT_LOOK, lod = 0, shadeId }: LeafProps) {
   const clock = clockKey === SETTLED ? leaf.bornAt + SETTLED_AGE : clockKey;
   const c = chainPose(plant, leaf, clock);
   const colors = leafColors(plant.genome, leaf, clock - leaf.bornAt, look, c.leafDecline);
@@ -75,14 +78,31 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
       {leaf.depth > -0.5 && look.shadow > 0 && <path d={art.outline} fill={SHADOW} opacity={f2(Math.min(0.3, 0.1 * look.shadow))} transform={`translate(${f1(off.x)} ${f1(off.y)})`} />}
       <path d={art.far} fill={colors.far} />
       <path d={art.near} fill={colors.near} />
-      {art.sheen && <path d={art.sheen} fill="none" stroke={colors.sheen} strokeOpacity={0.13} strokeWidth={f1(art.sheenWidth)} strokeLinecap="round" />}
+      {/* shared gradient (see LEAF_SHADE_DEFS): deeper green where the blade leaves the stem, paler toward the tip */}
+      {shadeId && <path d={art.outline} fill={`url(#${shadeId})`} />}
+      {art.sheen && <path d={art.sheen} fill="none" stroke={colors.sheen} strokeOpacity={0.12} strokeWidth={f1(art.sheenWidth)} strokeLinecap="round" />}
+      {art.sheen && <path d={art.sheen} fill="none" stroke={colors.sheen} strokeOpacity={0.16} strokeWidth={f1(art.sheenWidth * 0.3)} strokeLinecap="round" />}
       <path d={art.veins} fill="none" stroke={colors.vein} strokeOpacity={0.26} strokeWidth={0.4} />
       <path d={art.sideVeins} fill="none" stroke={colors.sheen} strokeOpacity={0.2} strokeWidth={0.35} />
       <path d={art.outline} fill="none" stroke={selected ? ACCENT : colors.stroke} strokeOpacity={selected ? 1 : 0.7} strokeWidth={selected ? 1.4 : sw} strokeLinejoin="round" />
-      <path d={art.midrib} fill={colors.midrib} />
+      <path d={art.midrib} fill={colors.midrib} stroke={colors.stroke} strokeOpacity={0.3} strokeWidth={0.35} />
     </g>
   );
 });
+
+/** Gradient shared by every leaf of a scene (bounding-box units, so one definition serves them all). */
+export function LeafShadeDefs({ id }: { id: string }) {
+  return (
+    <defs>
+      <linearGradient id={id} x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stopColor="#12200f" stopOpacity="0.3" />
+        <stop offset="0.3" stopColor="#12200f" stopOpacity="0.06" />
+        <stop offset="0.62" stopColor="#fbf7d0" stopOpacity="0" />
+        <stop offset="1" stopColor="#fbf7d0" stopOpacity="0.16" />
+      </linearGradient>
+    </defs>
+  );
+}
 
 /* ---------------------------------------------------------------- tendril */
 
@@ -161,6 +181,7 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
       </>
     );
   }
+  const dark = lightSide > 0 ? 1 : 0;
   return (
     <>
       <defs>
@@ -169,6 +190,15 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
           <stop offset="0.3" stopColor={pal.body} />
           <stop offset="0.75" stopColor={pal.body} />
           <stop offset="1" stopColor={pal.bodyHigh} />
+        </linearGradient>
+        {/* volume: light falls off across the body, away from the light */}
+        <linearGradient id={`${gid}-v`} gradientUnits="userSpaceOnUse" x1={f2(hi === 0 ? art.left : art.right)} y1="0" x2={f2(hi === 0 ? art.right : art.left)} y2="0">
+          <stop offset="0" stopColor={ink} stopOpacity="0.1" />
+          <stop offset="0.2" stopColor={light} stopOpacity="0.16" />
+          <stop offset="0.42" stopColor={light} stopOpacity="0" />
+          <stop offset="0.62" stopColor={ink} stopOpacity="0.04" />
+          <stop offset="0.88" stopColor={ink} stopOpacity="0.36" />
+          <stop offset="1" stopColor={ink} stopOpacity="0.24" />
         </linearGradient>
         {flushed && (
           <linearGradient id={`${gid}-f`} gradientUnits="userSpaceOnUse" x1="0" y1={f2(art.bottom)} x2="0" y2={f2(art.top)}>
@@ -189,6 +219,7 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
       {pitcher.depth > -0.5 && look.shadow > 0 && (
         <path d={art.outline} fill={SHADOW} opacity={f2(Math.min(0.34, 0.13 * look.shadow))} transform={`translate(${f2(0.064 * ld.x * pitcher.facing * (1 + 0.3 * pitcher.depth))} ${f2(0.06 * ld.y)})`} />
       )}
+      {art.hairs && <path d={art.hairs} fill="none" stroke={pal.stroke} strokeWidth={0.0035} strokeOpacity={0.6} strokeLinecap="round" />}
       {art.wings && <path d={art.wings} fill={pal.wing} stroke={pal.stroke} strokeWidth={0.004} strokeOpacity={0.6} />}
       {art.fringe && <path d={art.fringe} fill="none" stroke={pal.stroke} strokeWidth={0.004} strokeOpacity={0.55} strokeLinecap="round" />}
       <path d={art.outline} fill={`url(#${gid}-b)`} />
@@ -196,23 +227,32 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
         {flushed && <path d={art.outline} fill={`url(#${gid}-f)`} />}
         {art.patternFill && <path d={art.patternFill} fill={pal.secondary} opacity={patternOpacity} />}
         {art.patternStroke && (
-          <path d={art.patternStroke} fill="none" stroke={pal.secondary} strokeWidth={art.patternStrokeWidth} strokeLinecap="round" opacity={patternOpacity} />
+          <path d={art.patternStroke} fill="none" stroke={pal.secondary} strokeWidth={art.patternStrokeWidth} strokeLinecap="round" strokeLinejoin="round" opacity={patternOpacity} />
         )}
+        {/* the fluid inside shows faintly through the wall */}
+        <path d={art.liquid} fill={ink} opacity={0.09} />
+        <path d={art.liquidLine} fill="none" stroke={light} strokeOpacity={0.13} strokeWidth={0.007} strokeLinecap="round" />
         <path d={art.veins} fill="none" stroke={ink} strokeOpacity={0.075} strokeWidth={0.004} />
         {art.ridges && <path d={art.ridges} fill="none" stroke={ink} strokeOpacity={0.16} strokeWidth={0.007} />}
-        {/* form shading: neutral darks hugging the silhouette, so any colour keeps its volume */}
-        <path d={art.outline} fill="none" stroke={ink} strokeOpacity={0.1} strokeWidth={0.16} strokeLinejoin="round" />
-        <path d={art.outline} fill="none" stroke={ink} strokeOpacity={0.12} strokeWidth={0.075} strokeLinejoin="round" />
+        {/* form shading: neutral darks and lights, so any colour keeps its volume */}
+        <path d={art.outline} fill={`url(#${gid}-v)`} />
+        <path d={art.shade[dark]} fill="none" stroke={ink} strokeOpacity={0.07} strokeWidth={0.1} strokeLinecap="round" />
+        <path d={art.outline} fill="none" stroke={ink} strokeOpacity={0.1} strokeWidth={0.12} strokeLinejoin="round" />
+        <path d={art.outline} fill="none" stroke={ink} strokeOpacity={0.12} strokeWidth={0.05} strokeLinejoin="round" />
+        <path d={art.bounce[dark]} fill="none" stroke={light} strokeOpacity={0.13} strokeWidth={0.022} strokeLinecap="round" />
+        <path d={art.underRim} fill="none" stroke={ink} strokeOpacity={0.16} strokeWidth={0.07} strokeLinecap="round" />
         {art.hip && (
           <>
             <path d={art.hip} fill="none" stroke={ink} strokeOpacity={0.16} strokeWidth={0.008} strokeLinecap="round" />
             <path d={art.hip} fill="none" stroke={light} strokeOpacity={0.14} strokeWidth={0.008} strokeLinecap="round" transform="translate(0 0.01)" />
           </>
         )}
-        <path d={art.highlight[hi]} fill="none" stroke={light} strokeOpacity={0.17} strokeWidth={0.06} strokeLinecap="round" />
-        <path d={art.highlightFine[hi]} fill="none" stroke={light} strokeOpacity={0.22} strokeWidth={0.018} strokeLinecap="round" />
+        <path d={art.highlight[hi]} fill="none" stroke={light} strokeOpacity={0.12} strokeWidth={0.085} strokeLinecap="round" />
+        <path d={art.highlightFine[hi]} fill="none" stroke={light} strokeOpacity={0.2} strokeWidth={0.026} strokeLinecap="round" />
+        <path d={art.glint[hi]} fill="none" stroke={light} strokeOpacity={0.5 * (1 - senescence * 0.8)} strokeWidth={0.011} strokeLinecap="round" />
       </g>
       <path d={art.outline} fill="none" stroke={selected ? ACCENT : pal.stroke} strokeOpacity={selected ? 1 : 0.75} strokeWidth={selected ? 0.02 : 0.0085} strokeLinejoin="round" />
+      {art.teeth && <path d={art.teeth} fill={pal.rimDark} stroke={pal.rimDark} strokeWidth={0.003} strokeLinejoin="round" />}
       <path d={art.interior} fill={pal.interior} />
       <g clipPath={`url(#${gid}-i)`}>
         <path d={art.backWall} fill={pal.backWall} opacity={0.3} />
@@ -224,11 +264,14 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
       <path d={art.rim} fill={pal.rim} fillRule="evenodd" stroke={pal.rimDark} strokeWidth={0.005} strokeOpacity={0.8} />
       {art.rimStripes && <path d={art.rimStripes} fill={pal.rimDark} opacity={0.42} />}
       <path d={art.ribs} fill="none" stroke={pal.rimDark} strokeOpacity={0.45} strokeWidth={0.004} />
-      <path d={art.rimShine} fill="none" stroke={light} strokeOpacity={0.34} strokeWidth={0.008} strokeLinecap="round" />
+      <path d={art.rimShine} fill="none" stroke={light} strokeOpacity={0.2} strokeWidth={0.02} strokeLinecap="round" />
+      <path d={art.rimShine} fill="none" stroke={light} strokeOpacity={0.5} strokeWidth={0.007} strokeLinecap="round" />
+      {art.fangs && <path d={art.fangs} fill={lighten(pal.rim, 0.25)} stroke={pal.rimDark} strokeWidth={0.004} strokeLinejoin="round" />}
       <path d={lid.spur} fill="none" stroke={pal.stroke} strokeWidth={0.008} strokeLinecap="round" />
       <path d={lid.path} fill={lidFill} />
       <g clipPath={`url(#${gid}-l)`}>
         <path d={lid.specks} fill={pal.secondary} opacity={0.3 + 0.25 * (1 - youth)} />
+        <path d={lid.veins} fill="none" stroke={ink} strokeOpacity={0.1} strokeWidth={0.004} />
         <path d={lid.path} fill="none" stroke={ink} strokeOpacity={0.13} strokeWidth={0.05} />
         <path d={lid.keel} fill="none" stroke={light} strokeOpacity={0.2} strokeWidth={0.022} strokeLinecap="round" />
       </g>
@@ -331,12 +374,15 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected, l
   const outline = ribbonOutline(pts, widths);
   const lit = lightDir(look).x >= 0 ? outline.slice(0, pts.length) : outline.slice(pts.length).reverse();
   const highlight = polyPath(lit.map((p, i) => ({ x: pts[i].x + (p.x - pts[i].x) * 0.4, y: pts[i].y + (p.y - pts[i].y) * 0.4 })), false, f1);
+  const dim = lightDir(look).x >= 0 ? outline.slice(pts.length).reverse() : outline.slice(0, pts.length);
+  const shadeLine = polyPath(dim.map((p, i) => ({ x: pts[i].x + (p.x - pts[i].x) * 0.55, y: pts[i].y + (p.y - pts[i].y) * 0.55 })), false, f1);
   const young = depthTint(mix(g.stemColor, g.leafYoungColor, 0.6), vine.depth, look.haze);
   return (
     <g data-oid={vine.id} data-kind="vine" data-anim={`vine:${vine.id}`}>
       <path d={polyPath(outline, true, f1)} fill={green} stroke={selected ? ACCENT : darken(green, 0.4)} strokeWidth={selected ? 1.4 : 0.5} strokeLinejoin="round" />
       {overlays}
-      <path d={highlight} fill="none" stroke={lighten(green, 0.5)} strokeOpacity={0.28} strokeWidth={0.7} strokeLinecap="round" />
+      <path d={shadeLine} fill="none" stroke="#1c2414" strokeOpacity={0.22} strokeWidth={Math.max(0.8, widths[0] * 0.55)} strokeLinecap="round" />
+      <path d={highlight} fill="none" stroke={lighten(green, 0.6)} strokeOpacity={0.34} strokeWidth={Math.max(0.7, widths[0] * 0.3)} strokeLinecap="round" />
       <path d={marks} fill="none" stroke={darken(green, 0.5)} strokeOpacity={0.35} strokeWidth={0.7} strokeLinecap="round" />
       {vine.pruned && segs.length === vine.nodeIds.length && (
         <path d={`M${f1(last.pos.x - cut.x)} ${f1(last.pos.y - cut.y)}L${f1(last.pos.x + cut.x)} ${f1(last.pos.y + cut.y)}`} stroke="#e6dcc0" strokeWidth={Math.max(1.4, rTip * 0.7)} strokeLinecap="round" />
@@ -348,27 +394,57 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected, l
 
 /* -------------------------------------------------------------------- pot */
 
-export const PotView = memo(function PotView({ plant, uid, scene }: { plant: Plant; uid: string; scene: Plant['scene'] }) {
+export const PotView = memo(function PotView({ plant, uid, scene, look = DEFAULT_LOOK }: { plant: Plant; uid: string; scene: Plant['scene']; look?: Look }) {
   const s = scene ?? plant.scene;
   const w = s.potWidth;
   const h = s.potHeight;
   const half = w / 2;
   const base = half * 0.74;
-  const rimH = 13;
+  const rimH = 14;
   const body = `M${-half + 4} ${rimH}L${-base} ${h - 5}Q${-base} ${h} ${-base + 6} ${h}L${base - 6} ${h}Q${base} ${h} ${base} ${h - 5}L${half - 4} ${rimH}Z`;
   const stand = s.groundY > h + 1;
+  const fromLeft = lightDir(look).x >= 0;
+  const r = rngFor(plant.seed, 'pot');
+  // sphagnum topping: a low mound of pale moss with a few live green tips
+  const moss: JSX.Element[] = [];
+  for (let i = 0; i < 26; i++) {
+    const t = r.spread();
+    const x = t * (half - 9);
+    const y = -1 - (1 - t * t) * 7 * r.next() + 1.5;
+    const live = r.chance(0.3);
+    moss.push(<ellipse key={i} cx={f1(x)} cy={f1(y)} rx={f1(3.2 + r.next() * 3.4)} ry={f1(2 + r.next() * 1.6)} fill={live ? ['#8fa35a', '#7c9650', '#a3b06a'][i % 3] : ['#b9a878', '#a8966a', '#c7b98c', '#9c8a60'][i % 4]} />);
+  }
+  let strands = '';
+  for (let i = 0; i < 16; i++) {
+    const x = r.spread() * (half - 8);
+    const y = -r.next() * 5;
+    strands += `M${f1(x)} ${f1(y)}q${f1(r.spread() * 4)} ${f1(-2 - r.next() * 3)} ${f1(r.spread() * 7)} ${f1(-1 - r.next() * 4)}`;
+  }
   return (
     <g data-kind="pot">
       <defs>
-        <linearGradient id={`${uid}-pot`} x1="0" x2="1" y1="0" y2="0">
-          <stop offset="0" stopColor="#a8765a" />
-          <stop offset="0.35" stopColor="#bd8b6c" />
-          <stop offset="1" stopColor="#8f6048" />
+        <linearGradient id={`${uid}-pot`} x1={fromLeft ? 0 : 1} x2={fromLeft ? 1 : 0} y1="0" y2="0">
+          <stop offset="0" stopColor="#9c6a50" />
+          <stop offset="0.16" stopColor="#c99878" />
+          <stop offset="0.3" stopColor="#c08c6c" />
+          <stop offset="0.72" stopColor="#9a6449" />
+          <stop offset="0.93" stopColor="#7c4d38" />
+          <stop offset="1" stopColor="#8e5d45" />
+        </linearGradient>
+        <linearGradient id={`${uid}-potv`} x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0" stopColor="#2a1a12" stopOpacity="0.34" />
+          <stop offset="0.14" stopColor="#2a1a12" stopOpacity="0.05" />
+          <stop offset="0.7" stopColor="#2a1a12" stopOpacity="0" />
+          <stop offset="1" stopColor="#2a1a12" stopOpacity="0.24" />
         </linearGradient>
         <radialGradient id={`${uid}-gs`} cx="0.5" cy="0.5" r="0.5">
-          <stop offset="0" stopColor="#3a3326" stopOpacity="0.26" />
-          <stop offset="1" stopColor="#3a3326" stopOpacity="0" />
+          <stop offset="0" stopColor="#2c2618" stopOpacity="0.42" />
+          <stop offset="0.7" stopColor="#2c2618" stopOpacity="0.12" />
+          <stop offset="1" stopColor="#2c2618" stopOpacity="0" />
         </radialGradient>
+        <clipPath id={`${uid}-potc`}>
+          <path d={body} />
+        </clipPath>
       </defs>
       {s.supports.map((sup) => (
         <g key={sup.id} data-support={sup.id} style={{ cursor: 'ew-resize' }}>
@@ -379,27 +455,43 @@ export const PotView = memo(function PotView({ plant, uid, scene }: { plant: Pla
             return (
               <g key={i}>
                 <path d={d} fill="none" stroke="#000" strokeOpacity={0} strokeWidth={16} />
-                <path d={d} fill="none" stroke="#a8946c" strokeWidth={sup.kind === 'stake' ? 4.6 : 3.6} strokeLinecap="round" strokeLinejoin="round" />
-                <path d={d} fill="none" stroke="#d6c7a0" strokeWidth={1.2} strokeLinecap="round" strokeLinejoin="round" opacity={0.8} transform="translate(-1 0)" />
+                <path d={d} fill="none" stroke="#7d6a48" strokeWidth={sup.kind === 'stake' ? 5.4 : 4.4} strokeLinecap="round" strokeLinejoin="round" />
+                <path d={d} fill="none" stroke="#b09a6e" strokeWidth={sup.kind === 'stake' ? 4 : 3} strokeLinecap="round" strokeLinejoin="round" />
+                <path d={d} fill="none" stroke="#e2d4ac" strokeWidth={1.1} strokeLinecap="round" strokeLinejoin="round" opacity={0.75} transform={`translate(${fromLeft ? -1 : 1} 0)`} />
               </g>
             );
           })}
         </g>
       ))}
-      <ellipse cx={0} cy={s.groundY + 2} rx={stand ? w * 0.62 : w * 0.95} ry={stand ? 9 : 13} fill={`url(#${uid}-gs)`} />
+      <ellipse cx={0} cy={s.groundY + 2} rx={stand ? w * 0.6 : w * 0.82} ry={stand ? 8 : 10} fill={`url(#${uid}-gs)`} />
       {stand && (
         <g>
-          <path d={`M${-base * 0.5} ${h}L${-base * 0.62} ${s.groundY}L${base * 0.62} ${s.groundY}L${base * 0.5} ${h}Z`} fill="#c9c1ae" stroke="#9c9482" strokeWidth={0.6} />
-          <rect x={-base * 1.25} y={h - 1} width={base * 2.5} height={7} rx={2} fill="#d6cfbd" stroke="#9c9482" strokeWidth={0.6} />
-          <rect x={-base * 0.9} y={s.groundY - 6} width={base * 1.8} height={7} rx={2} fill="#bfb7a3" stroke="#9c9482" strokeWidth={0.6} />
+          <path d={`M${-base * 0.5} ${h}L${-base * 0.62} ${s.groundY}L${base * 0.62} ${s.groundY}L${base * 0.5} ${h}Z`} fill={`url(#${uid}-pot)`} stroke="#5f4030" strokeWidth={0.6} />
+          <path d={`M${-base * 0.5} ${h}L${-base * 0.62} ${s.groundY}L${base * 0.62} ${s.groundY}L${base * 0.5} ${h}Z`} fill="#efe6d2" opacity={0.62} />
+          <rect x={-base * 1.25} y={h - 1} width={base * 2.5} height={7} rx={2} fill="#d6cfbd" stroke="#8d8573" strokeWidth={0.6} />
+          <rect x={-base * 0.9} y={s.groundY - 6} width={base * 1.8} height={7} rx={2} fill="#bfb7a3" stroke="#8d8573" strokeWidth={0.6} />
         </g>
       )}
-      <path d={body} fill={`url(#${uid}-pot)`} stroke="#6f4a38" strokeWidth={0.7} />
-      <path d={`M${-half + 9} ${rimH + 4}L${-base + 5} ${h - 8}`} stroke="#e4bfa2" strokeWidth={3} strokeOpacity={0.3} strokeLinecap="round" />
-      <rect x={-half} y={0} width={w} height={rimH} rx={3.5} fill={`url(#${uid}-pot)`} stroke="#6f4a38" strokeWidth={0.7} />
-      <rect x={-half + 2} y={1.5} width={w - 4} height={2.6} rx={1.3} fill="#e9c9ae" opacity={0.35} />
-      <path d={`M${-half + 5} 1.5Q0 -9 ${half - 5} 1.5Z`} fill="#4b4033" />
-      <path d={`M${-half + 14} 0Q${-half * 0.3} -7 ${half * 0.2} -3`} fill="none" stroke="#6f7f4d" strokeWidth={2.2} strokeOpacity={0.55} strokeLinecap="round" />
+      {!stand && (
+        <g>
+          {/* saucer */}
+          <path d={`M${-base - 15} ${h - 7}Q${-base - 13} ${h + 2} ${-base - 5} ${h + 2}L${base + 5} ${h + 2}Q${base + 13} ${h + 2} ${base + 15} ${h - 7}Z`} fill={`url(#${uid}-pot)`} stroke="#5f4030" strokeWidth={0.7} />
+          <path d={`M${-base - 13} ${h - 6}H${base + 13}`} stroke="#f0d2b8" strokeOpacity={0.45} strokeWidth={1.2} strokeLinecap="round" />
+        </g>
+      )}
+      <path d={body} fill={`url(#${uid}-pot)`} />
+      <g clipPath={`url(#${uid}-potc)`}>
+        <path d={`M${-half} ${h * 0.56}H${half}M${-half} ${h * 0.6}H${half}`} stroke="#5f4030" strokeOpacity={0.16} strokeWidth={0.8} />
+        <path d={body} fill={`url(#${uid}-potv)`} />
+      </g>
+      <path d={body} fill="none" stroke="#5f4030" strokeWidth={0.8} strokeLinejoin="round" />
+      {/* soil and moss sit inside the rim */}
+      <path d={`M${-half + 5} 2Q0 -11 ${half - 5} 2Z`} fill="#40372b" />
+      {moss}
+      <path d={strands} fill="none" stroke="#d6c998" strokeOpacity={0.7} strokeWidth={0.6} strokeLinecap="round" />
+      <rect x={-half} y={0} width={w} height={rimH} rx={3.5} fill={`url(#${uid}-pot)`} stroke="#5f4030" strokeWidth={0.8} />
+      <rect x={-half + 2} y={1.4} width={w - 4} height={2.4} rx={1.2} fill="#f6dcc4" opacity={0.42} />
+      <rect x={-half + 2} y={rimH - 3.4} width={w - 4} height={2.6} rx={1.2} fill="#3a2217" opacity={0.2} />
     </g>
   );
 });

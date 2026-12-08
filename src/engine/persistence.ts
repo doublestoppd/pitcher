@@ -60,6 +60,22 @@ function upgradeToV3(p: Plant): void {
   p.formatVersion = 3;
 }
 
+/** Version 3 -> 4: pitcher ornaments and the mutation gene. Existing pitchers keep their look: no ornaments, and no mutation unless asked for. */
+function upgradeToV4(p: Plant): void {
+  if (typeof p.genome.mutation !== 'number') p.genome.mutation = 0;
+  if (!p.genome.ornaments) p.genome.ornaments = { teeth: 0, fangs: 0, hairs: 0, rimWave: 0, neck: 0, lidShape: 'ovate' };
+  for (const q of Object.values(p.pitchers)) {
+    const s = q.shape;
+    if (typeof s.teeth !== 'number') s.teeth = 0;
+    if (typeof s.fangs !== 'number') s.fangs = 0;
+    if (typeof s.hairs !== 'number') s.hairs = 0;
+    if (typeof s.rimWave !== 'number') s.rimWave = s.family === 'flared' ? 0.5 : 0;
+    if (typeof s.neck !== 'number') s.neck = 0;
+    if (!s.lidShape) s.lidShape = 'ovate';
+  }
+  p.formatVersion = 4;
+}
+
 /** Upgrade hook for older save formats. */
 function migrate(file: SaveFile): SaveFile {
   if (file.formatVersion > DATA_FORMAT_VERSION) {
@@ -79,6 +95,7 @@ export function deserializePlant(json: string): { plant: Plant; solver: SolverCo
   if (typeof p.genome.stemZigzag !== 'number') p.genome.stemZigzag = 0; // added in algorithm 0.2.0
   upgradeToV2(p);
   upgradeToV3(p);
+  upgradeToV4(p);
   return { plant: p, solver: { ...DEFAULT_SOLVER, ...file.solver } };
 }
 

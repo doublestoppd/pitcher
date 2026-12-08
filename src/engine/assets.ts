@@ -34,6 +34,12 @@ export function defaultShapeParams(family: PitcherFamily, morph: PitcherMorph): 
     lidSize: f.lidSize,
     lidOpenAngle: 1.0,
     wingWidth: morph === 'lower' ? 0.03 : 0,
+    teeth: 0,
+    fangs: 0,
+    hairs: 0,
+    rimWave: family === 'flared' ? 0.5 : 0,
+    neck: 0,
+    lidShape: family === 'globose' || family === 'trumpet' ? 'round' : 'ovate',
   };
 }
 

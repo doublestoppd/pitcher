@@ -80,6 +80,46 @@ export const PITCHER_FAMILIES: Record<PitcherFamily, FamilyDef> = {
     lidSize: 0.9,
     stature: 1.0,
   },
+  globose: {
+    label: 'Globose urn',
+    profile: [[0, 0.02], [0.08, 0.11], [0.25, 0.27], [0.5, 0.3], [0.74, 0.24], [0.9, 0.15], [1, 0.13]],
+    rimWidth: 0.03,
+    mouthTilt: 0.18,
+    mouthOpen: 0.5,
+    hookLength: 0.15,
+    lidSize: 0.55,
+    stature: 0.66,
+  },
+  trumpet: {
+    label: 'Trumpet / goblet',
+    profile: [[0, 0.012], [0.15, 0.03], [0.4, 0.045], [0.6, 0.07], [0.78, 0.16], [0.92, 0.235], [1, 0.25]],
+    rimWidth: 0.024,
+    mouthTilt: 0.24,
+    mouthOpen: 0.36,
+    hookLength: 0.24,
+    lidSize: 0.6,
+    stature: 0.95,
+  },
+  slender: {
+    label: 'Slender tubular',
+    profile: [[0, 0.014], [0.1, 0.04], [0.25, 0.072], [0.45, 0.066], [0.75, 0.06], [1, 0.07]],
+    rimWidth: 0.02,
+    mouthTilt: 0.7,
+    mouthOpen: 0.4,
+    hookLength: 0.2,
+    lidSize: 0.95,
+    stature: 1.3,
+  },
+  saccate: {
+    label: 'Saccate / pouched',
+    profile: [[0, 0.03], [0.07, 0.14], [0.2, 0.25], [0.4, 0.235], [0.65, 0.19], [0.85, 0.17], [1, 0.185]],
+    rimWidth: 0.07,
+    mouthTilt: 0.62,
+    mouthOpen: 0.5,
+    hookLength: 0.14,
+    lidSize: 1.05,
+    stature: 0.82,
+  },
 };
 
 export interface MouthGeom {
@@ -115,7 +155,7 @@ const N = 44;
 const geomCache = new Map<string, PitcherGeom>();
 
 export function buildPitcherGeom(p: PitcherShapeParams): PitcherGeom {
-  const key = `${p.family}|${p.morph}|${p.widthScale.toFixed(3)}|${p.bellyShift.toFixed(3)}|${p.mouthTilt.toFixed(3)}|${p.mouthOpen.toFixed(3)}|${p.hookAngle.toFixed(3)}|${p.hookLength.toFixed(3)}|${p.rimWidth.toFixed(3)}`;
+  const key = `${p.family}|${p.morph}|${p.widthScale.toFixed(3)}|${p.bellyShift.toFixed(3)}|${p.mouthTilt.toFixed(3)}|${p.mouthOpen.toFixed(3)}|${p.hookAngle.toFixed(3)}|${p.hookLength.toFixed(3)}|${p.rimWidth.toFixed(3)}|${(p.neck ?? 0).toFixed(2)}`;
   const hit = geomCache.get(key);
   if (hit) return hit;
 
@@ -166,7 +206,7 @@ export function buildPitcherGeom(p: PitcherShapeParams): PitcherGeom {
   const nearArc = ellipsePoints(mouth.c, mouth.e, mouth.p, mouth.a, mouth.b, 0, Math.PI, 14);
   const outline = front.concat(nearArc.slice(1, -1), back.slice().reverse());
   // the peristome rises into a short neck at the back; the lid hinges on top of it
-  const neck = mouth.rim * 0.8 + 0.014;
+  const neck = mouth.rim * 0.8 + 0.014 + (p.neck ?? 0) * 0.1;
   const hinge = { x: mouth.c.x - eTop.x * (mouth.a + mouth.rim * 0.55), y: mouth.c.y - eTop.y * (mouth.a + mouth.rim * 0.55) - neck };
 
   let minX = Infinity;
