@@ -9,6 +9,8 @@ import type { Plant, Vec } from '../engine/types';
 import { DebugOverlay, NO_DEBUG } from './DebugOverlay';
 import type { DebugFlags } from './DebugOverlay';
 import { swayFor } from './animation';
+import { DEFAULT_LOOK, gustAt, vineSwayMatrices } from './look';
+import type { Look } from './look';
 import { LeafView, PitcherView, PotView, SETTLED, TendrilView, VineView, leafTransform, tendrilPath } from './views';
 
 export interface SceneHandle {
@@ -34,6 +36,7 @@ interface Props {
   interactive?: boolean;
   senescence?: boolean;
   autoTrack?: boolean;
+  look?: Look;
   onFps?: (fps: number) => void;
 }
 
@@ -46,7 +49,9 @@ interface Camera {
 const SETTLE_AGE = 7.2;
 
 export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(props, ref) {
-  const { plant, version, clock, uid, selectedId = null, onSelect, debug = NO_DEBUG, lastSolve = null, animate = false, showGrid = false, interactive = true, senescence = false, autoTrack = false, onFps } = props;
+  const { plant, version, clock, uid, selectedId = null, onSelect, debug = NO_DEBUG, lastSolve = null, animate = false, showGrid = false, interactive = true, senescence = false, autoTrack = false, look = DEFAULT_LOOK, onFps } = props;
+  const lookRef = useRef(look);
+  lookRef.current = look;
   const svgRef = useRef<SVGSVGElement>(null);
   const worldRef = useRef<SVGGElement>(null);
   const cam = useRef<Camera>({ x: 0, y: 0, k: 1 });
@@ -229,6 +234,15 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       const y0 = -cam.current.y / k;
       const x1 = x0 + (svg?.clientWidth ?? 0) / k;
       const y1 = y0 + (svg?.clientHeight ?? 0) / k;
+      const wind = lookRef.current.wind;
+      // whole vines lean in the wind; everything on a vine is drawn under that vine's matrix
+      const sway = t === null || wind <= 0 ? null : vineSwayMatrices(p, t, wind);
+      for (const id of p.vineOrder) {
+        const el = els.get(`vine:${id}`);
+        if (!el) continue;
+        if (sway) el.setAttribute('transform', matToSvg(sway.get(id)!));
+        else el.removeAttribute('transform');
+      }
       for (const leaf of Object.values(p.leaves)) {
         if (t !== null) {
           const m = leaf.length * 2;
@@ -237,11 +251,19 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
         if (leaf.bornAt > c) continue;
         const lg = els.get(`leaf:${leaf.id}`);
         if (!lg) continue;
-        const sway = t === null ? NO_SWAY : swayFor(leaf.id, t, leaf.length, Math.min(1, (c - leaf.bornAt) / 3));
-        const ch = chainPose(p, leaf, c, sway);
-        lg.setAttribute('transform', leafTransform(ch.base, ch.leafRot));
-        if (ch.tendril) els.get(`tendril:${leaf.id}`)?.setAttribute('d', tendrilPath(ch));
-        if (ch.matrix) els.get(`pitcher:${leaf.id}`)?.setAttribute('transform', matToSvg(ch.matrix));
+        const amount = Math.min(1, (c - leaf.bornAt) / 3) * wind * (0.6 + 0.8 * (t === null ? 0 : gustAt(t, leaf.base.x)));
+        const ch = chainPose(p, leaf, c, t === null || wind <= 0 ? NO_SWAY : swayFor(leaf.id, t, leaf.length, amount));
+        const vm = sway ? matToSvg(sway.get(leaf.vineId)!) : null;
+        lg.setAttribute('transform', (vm ? vm + ' ' : '') + leafTransform(ch.base, ch.leafRot));
+        if (ch.tendril) {
+          const te = els.get(`tendril:${leaf.id}`);
+          if (te) {
+            te.setAttribute('d', tendrilPath(ch));
+            if (vm) te.setAttribute('transform', vm);
+            else te.removeAttribute('transform');
+          }
+        }
+        if (ch.matrix) els.get(`pitcher:${leaf.id}`)?.setAttribute('transform', (vm ? vm + ' ' : '') + matToSvg(ch.matrix));
       }
     };
     if (!animate) return;
@@ -282,22 +304,22 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     const growing = clock < plant.clock || (lastNode !== null && clock - lastNode.bornAt < STEM_DURATION + 0.2);
     items.push({
       z: vine.depth - 0.002,
-      el: <VineView key={vine.id} plant={plant} vine={vine} nodeCount={vine.nodeIds.length} clock={growing ? clock : Math.round(clock * 8) / 8} selected={selectedId === vine.id} />,
+      el: <VineView key={vine.id} look={look} plant={plant} vine={vine} nodeCount={vine.nodeIds.length} clock={growing ? clock : Math.round(clock * 8) / 8} selected={selectedId === vine.id} />,
     });
   }
   for (const leaf of Object.values(plant.leaves)) {
     if (leaf.bornAt > clock) continue;
     const key = clock - leaf.bornAt > SETTLE_AGE ? SETTLED : clock;
-    items.push({ z: leaf.depth, el: <LeafView key={leaf.id} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === leaf.id} /> });
+    items.push({ z: leaf.depth, el: <LeafView key={leaf.id} look={look} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === leaf.id} /> });
     const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
     if (!t || t.bornAt > clock) continue;
-    items.push({ z: t.depth, el: <TendrilView key={t.id} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === t.id} /> });
+    items.push({ z: t.depth, el: <TendrilView key={t.id} look={look} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === t.id} /> });
     const p = t.pitcherId ? plant.pitchers[t.pitcherId] : null;
     if (!p) continue;
     const sen = senescence ? Math.round(smoothstep(PITCHER_LIFESPAN, PITCHER_LIFESPAN + 10, clock - p.bornAt) * 20) / 20 : 0;
     items.push({
       z: p.depth,
-      el: <PitcherView key={p.id} plant={plant} leaf={leaf} pitcher={p} appearance={p.appearance} clockKey={key} senescence={sen} selected={selectedId === p.id} uid={uid} />,
+      el: <PitcherView key={p.id} look={look} plant={plant} leaf={leaf} pitcher={p} appearance={p.appearance} clockKey={key} senescence={sen} selected={selectedId === p.id} uid={uid} />,
     });
   }
   items.sort((a, b) => a.z - b.z);

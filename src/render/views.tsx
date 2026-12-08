@@ -7,6 +7,8 @@ import { chainPose, stemRadius, vineSegmentsAt } from '../engine/pose';
 import type { ChainPose } from '../engine/pose';
 import type { Leaf, Pitcher, PitcherAppearance, Plant, Vec, Vine } from '../engine/types';
 import { buildLeafArt, leafColors } from './leafArt';
+import { DEFAULT_LOOK, lightDir } from './look';
+import type { Look } from './look';
 import { lidArt, pitcherPalette, pitcherStaticArt } from './pitcherArt';
 
 /**
@@ -34,18 +36,21 @@ interface LeafProps {
   leaf: Leaf;
   clockKey: number;
   selected: boolean;
+  look?: Look;
 }
 
-export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected }: LeafProps) {
+export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected, look = DEFAULT_LOOK }: LeafProps) {
   const clock = clockKey === SETTLED ? FAR : clockKey;
   const c = chainPose(plant, leaf, clock);
-  const colors = leafColors(plant.genome, leaf, clock - leaf.bornAt);
+  const colors = leafColors(plant.genome, leaf, clock - leaf.bornAt, look);
   const art = buildLeafArt(c.leafGeom, leaf, colors, c.tendrilWidths ? c.tendrilWidths[0] : 0.3);
-  const off = rotate({ x: 2.2 + leaf.depth, y: 3.4 + leaf.depth * 1.5 }, -c.leafRot);
+  const ld = lightDir(look);
+  const reach = (4.1 + 2.2 * leaf.depth) * Math.min(1.6, 0.4 + look.shadow * 0.6);
+  const off = rotate({ x: ld.x * reach, y: ld.y * reach }, -c.leafRot);
   const sw = 0.45 + 0.1 * leaf.depth;
   return (
     <g data-oid={leaf.id} data-kind="leaf" data-anim={`leaf:${leaf.id}`} transform={leafTransform(c.base, c.leafRot)}>
-      {leaf.depth > -0.5 && <path d={art.outline} fill={SHADOW} opacity={0.1} transform={`translate(${f1(off.x)} ${f1(off.y)})`} />}
+      {leaf.depth > -0.5 && look.shadow > 0 && <path d={art.outline} fill={SHADOW} opacity={f2(Math.min(0.3, 0.1 * look.shadow))} transform={`translate(${f1(off.x)} ${f1(off.y)})`} />}
       <path d={art.far} fill={colors.far} />
       <path d={art.near} fill={colors.near} />
       {art.sheen && <path d={art.sheen} fill="none" stroke={colors.sheen} strokeOpacity={0.13} strokeWidth={f1(art.sheenWidth)} strokeLinecap="round" />}
@@ -59,11 +64,11 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
 
 /* ---------------------------------------------------------------- tendril */
 
-export const TendrilView = memo(function TendrilView({ plant, leaf, clockKey, selected }: LeafProps) {
+export const TendrilView = memo(function TendrilView({ plant, leaf, clockKey, selected, look = DEFAULT_LOOK }: LeafProps) {
   const clock = clockKey === SETTLED ? FAR : clockKey;
   const c = chainPose(plant, leaf, clock);
   if (!c.tendril) return null;
-  const col = leafColors(plant.genome, leaf, clock - leaf.bornAt).midrib;
+  const col = leafColors(plant.genome, leaf, clock - leaf.bornAt, look).midrib;
   return (
     <path
       data-oid={c.tendril.id}
@@ -89,6 +94,7 @@ interface PitcherProps {
   senescence: number;
   selected: boolean;
   uid: string;
+  look?: Look;
 }
 
 interface ArtworkProps {
@@ -103,14 +109,17 @@ interface ArtworkProps {
   senescence: number;
   selected: boolean;
   gid: string;
+  look?: Look;
 }
 
 /** The layered pitcher artwork in unit asset space (no transform of its own). */
-export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth, lidOpen, senescence, selected, gid }: ArtworkProps) {
+export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth, lidOpen, senescence, selected, gid, look = DEFAULT_LOOK }: ArtworkProps) {
   const art = pitcherStaticArt(pitcher, seed);
-  const pal = pitcherPalette(appearance, tendrilColor, youth, senescence, pitcher.depth);
+  const pal = pitcherPalette(appearance, tendrilColor, youth, senescence, pitcher.depth, look.haze);
+  const ld = lightDir(look);
   const lid = lidArt(pitcher, lidOpen, seed);
-  const lightSide = pitcher.facing; // keep the light coming from the upper left after mirroring
+  // the artwork is mirrored by `facing`, so the lit side is chosen in world terms
+  const lightSide = pitcher.facing * (ld.x >= 0 ? 1 : -1);
   const hi = lightSide > 0 ? 0 : 1;
   const flushed = appearance.pattern === 'flushed';
   const patternOpacity = (0.55 + appearance.patternDensity * 0.35) * (1 - youth * 0.6);
@@ -142,7 +151,9 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
           <path d={lid.path} />
         </clipPath>
       </defs>
-      {pitcher.depth > -0.5 && <path d={art.outline} fill={SHADOW} opacity={0.13} transform={`translate(${f2(0.035 * lightSide)} 0.05)`} />}
+      {pitcher.depth > -0.5 && look.shadow > 0 && (
+        <path d={art.outline} fill={SHADOW} opacity={f2(Math.min(0.34, 0.13 * look.shadow))} transform={`translate(${f2(0.064 * ld.x * pitcher.facing * (1 + 0.3 * pitcher.depth))} ${f2(0.06 * ld.y)})`} />
+      )}
       {art.wings && <path d={art.wings} fill={pal.wing} stroke={pal.stroke} strokeWidth={0.004} strokeOpacity={0.6} />}
       {art.fringe && <path d={art.fringe} fill="none" stroke={pal.stroke} strokeWidth={0.004} strokeOpacity={0.55} strokeLinecap="round" />}
       <path d={art.outline} fill={`url(#${gid}-b)`} />
@@ -192,7 +203,7 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
   );
 }
 
-export const PitcherView = memo(function PitcherView({ plant, leaf, pitcher, appearance, clockKey, senescence, selected, uid }: PitcherProps) {
+export const PitcherView = memo(function PitcherView({ plant, leaf, pitcher, appearance, clockKey, senescence, selected, uid, look = DEFAULT_LOOK }: PitcherProps) {
   const clock = clockKey === SETTLED ? FAR : clockKey;
   const c = chainPose(plant, leaf, clock);
   if (!c.matrix || !c.dev) return null;
@@ -220,6 +231,7 @@ export const PitcherView = memo(function PitcherView({ plant, leaf, pitcher, app
         senescence={senescence}
         selected={selected}
         gid={domId(uid, pitcher.id)}
+        look={look}
       />
     </g>
   );
@@ -233,14 +245,15 @@ interface VineProps {
   nodeCount: number;
   clock: number;
   selected: boolean;
+  look?: Look;
 }
 
-export const VineView = memo(function VineView({ plant, vine, clock, selected }: VineProps) {
+export const VineView = memo(function VineView({ plant, vine, clock, selected, look = DEFAULT_LOOK }: VineProps) {
   const segs = vineSegmentsAt(plant, vine, clock);
   if (!segs.length) return null;
   const g = plant.genome;
-  const green = depthTint(g.stemColor, vine.depth);
-  const woody = depthTint(mix(g.stemColor, '#6d5a41', 0.72), vine.depth);
+  const green = depthTint(g.stemColor, vine.depth, look.haze);
+  const woody = depthTint(mix(g.stemColor, '#6d5a41', 0.72), vine.depth, look.haze);
   const pts: Vec[] = [];
   const widths: number[] = [];
   const overlays: JSX.Element[] = [];
@@ -279,10 +292,11 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected }:
   const tipPts = [0, 0.35, 0.7, 1].map((t) => add(last.pos, fromAngle(last.heading + 0.12 * t, tipLen * t)));
   const tipPath = ribbonPath(tipPts, [rTip, rTip * 0.95, rTip * 0.6, 0.15], f1);
   const outline = ribbonOutline(pts, widths);
-  const highlight = polyPath(outline.slice(0, pts.length).map((p, i) => ({ x: pts[i].x + (p.x - pts[i].x) * 0.4, y: pts[i].y + (p.y - pts[i].y) * 0.4 })), false, f1);
-  const young = depthTint(mix(g.stemColor, g.leafYoungColor, 0.6), vine.depth);
+  const lit = lightDir(look).x >= 0 ? outline.slice(0, pts.length) : outline.slice(pts.length).reverse();
+  const highlight = polyPath(lit.map((p, i) => ({ x: pts[i].x + (p.x - pts[i].x) * 0.4, y: pts[i].y + (p.y - pts[i].y) * 0.4 })), false, f1);
+  const young = depthTint(mix(g.stemColor, g.leafYoungColor, 0.6), vine.depth, look.haze);
   return (
-    <g data-oid={vine.id} data-kind="vine">
+    <g data-oid={vine.id} data-kind="vine" data-anim={`vine:${vine.id}`}>
       <path d={polyPath(outline, true, f1)} fill={green} stroke={selected ? ACCENT : darken(green, 0.4)} strokeWidth={selected ? 1.4 : 0.5} strokeLinejoin="round" />
       {overlays}
       <path d={highlight} fill="none" stroke={lighten(green, 0.5)} strokeOpacity={0.28} strokeWidth={0.7} strokeLinecap="round" />

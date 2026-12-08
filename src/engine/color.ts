@@ -80,7 +80,7 @@ export const lighten = (hex: string, amount: number): string => mix(hex, '#fbf7e
 export const PAPER = '#f3eee2';
 
 /** Depth cue: far organs fade toward the paper and lose a little saturation. */
-export function depthTint(hex: string, depth: number): string {
-  if (depth < 0) return mix(adjust(hex, 4, -0.04 * -depth, 0), '#dfe2d4', Math.min(0.42, -depth * 0.4));
-  return adjust(hex, 0, 0.04 * depth, -0.012 * depth);
+export function depthTint(hex: string, depth: number, haze = 1): string {
+  if (depth < 0) return mix(adjust(hex, 4, -0.04 * -depth * haze, 0), '#dfe2d4', Math.min(0.7, -depth * 0.4 * haze));
+  return adjust(hex, 0, 0.04 * depth * haze, -0.012 * depth * haze);
 }

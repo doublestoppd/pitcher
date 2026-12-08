@@ -1,3 +1,5 @@
+import { DEFAULT_LOOK, facingLight } from './look';
+import type { Look } from './look';
 import { adjust, darken, depthTint, lighten, mix } from '../engine/color';
 import { f1, polyPath, ribbonPath, smoothPath, smoothstep } from '../engine/geometry';
 import type { LeafLocalGeom } from '../engine/leafShape';
@@ -16,18 +18,20 @@ export interface LeafArt {
   colors: { near: string; far: string; stroke: string; midrib: string; vein: string; sheen: string };
 }
 
-export function leafColors(genome: Genome, leaf: Leaf, age: number): LeafArt['colors'] {
+export function leafColors(genome: Genome, leaf: Leaf, age: number, look: Look = DEFAULT_LOOK): LeafArt['colors'] {
   const youth = 1 - smoothstep(1.2, 6.5, age);
   let base = adjust(genome.leafColor, leaf.hueShift, 0, leaf.lightShift);
   base = mix(base, genome.leafYoungColor, youth * 0.8);
   const underside = leaf.depth < -0.15;
   if (underside) base = adjust(base, 6, -0.07, 0.06);
-  base = depthTint(base, leaf.depth);
+  // blades lying square to the light are brighter than those seen along it
+  base = adjust(base, 0, 0, (facingLight(look, leaf.angle) - 0.62) * 0.075);
+  base = depthTint(base, leaf.depth, look.haze);
   return {
     near: lighten(base, 0.07),
     far: darken(base, 0.16),
     stroke: darken(base, 0.42),
-    midrib: depthTint(mix(genome.tendrilColor, lighten(base, 0.5), 0.45), leaf.depth),
+    midrib: depthTint(mix(genome.tendrilColor, lighten(base, 0.5), 0.45), leaf.depth, look.haze),
     vein: darken(base, 0.3),
     sheen: lighten(base, 0.55),
   };

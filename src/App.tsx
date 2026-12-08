@@ -10,6 +10,8 @@ import { DEFAULT_SOLVER, GROWTH_ALGORITHM_VERSION } from './engine/types';
 import type { Genome, GrowthHabit, Pitcher, Plant, SolverConfig } from './engine/types';
 import { NO_DEBUG } from './render/DebugOverlay';
 import type { DebugFlags } from './render/DebugOverlay';
+import { DEFAULT_LOOK } from './render/look';
+import type { Look } from './render/look';
 import { PlantScene } from './render/PlantScene';
 import type { SceneHandle } from './render/PlantScene';
 import { download, svgToPng } from './render/exporters';
@@ -57,6 +59,7 @@ export function App() {
   const [lastSolve, setLastSolve] = useState<SolveDebug | null>(null);
   const [fps, setFps] = useState(0);
   const [message, setMessage] = useState('');
+  const [look, setLook] = useState<Look>(DEFAULT_LOOK);
   /** Timeline: null = live, otherwise the past clock being viewed. */
   const [view, setView] = useState<number | null>(null);
   const [replay, setReplay] = useState(false);
@@ -297,6 +300,7 @@ export function App() {
               showGrid={grid}
               senescence={senescence}
               autoTrack={track}
+              look={look}
               onFps={setFps}
             />
             <div className="badge">
@@ -441,6 +445,10 @@ export function App() {
                   <Toggle label="Ambient animation" checked={animate} onChange={setAnimate} />
                   <Toggle label="Pitcher senescence" checked={senescence} onChange={setSenescence} />
                 </div>
+                <Slider label="Light direction" min={-70} max={70} step={1} value={look.lightAngle} onChange={(v) => setLook((l) => ({ ...l, lightAngle: v }))} format={(v) => (v < -2 ? `${(-v).toFixed(0)}° left` : v > 2 ? `${v.toFixed(0)}° right` : 'overhead')} />
+                <Slider label="Shadows" min={0} max={2.5} step={0.05} value={look.shadow} onChange={(v) => setLook((l) => ({ ...l, shadow: v }))} />
+                <Slider label="Depth haze" min={0} max={2} step={0.05} value={look.haze} onChange={(v) => setLook((l) => ({ ...l, haze: v }))} />
+                <Slider label="Wind" min={0} max={3} step={0.05} value={look.wind} onChange={(v) => setLook((l) => ({ ...l, wind: v }))} />
                 <Note kind="info">Candidate overlays show the most recent growth event. Debug overlays are drawn at rest pose.</Note>
               </Section>
 
