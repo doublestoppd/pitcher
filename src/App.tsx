@@ -1,0 +1,450 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { GENOME_CONTROLS, HABITS } from './engine/genome';
+import { advanceTime, createPlant, growNodes, growPlantTo, plantStats } from './engine/growth';
+import { deserializePlant, loadFromStorage, saveToStorage, serializePlant } from './engine/persistence';
+import { chainPose } from './engine/pose';
+import { randomSeed } from './engine/rng';
+import type { SolveDebug } from './engine/solver';
+import { countCollisions } from './engine/spatial';
+import { DEFAULT_SOLVER, GROWTH_ALGORITHM_VERSION } from './engine/types';
+import type { Genome, GrowthHabit, Pitcher, Plant, SolverConfig } from './engine/types';
+import { NO_DEBUG } from './render/DebugOverlay';
+import type { DebugFlags } from './render/DebugOverlay';
+import { PlantScene } from './render/PlantScene';
+import type { SceneHandle } from './render/PlantScene';
+import { download, svgToPng } from './render/exporters';
+import { Gallery } from './ui/Gallery';
+import { Inspector } from './ui/Inspector';
+import { Note, Row, Section, Slider, Toggle } from './ui/controls';
+
+const DEBUG_LABELS: Array<[keyof DebugFlags, string]> = [
+  ['skeleton', 'Skeleton'],
+  ['nodeIds', 'Node IDs'],
+  ['anchors', 'Attachment anchors'],
+  ['bounds', 'Bounding boxes'],
+  ['collision', 'Collision shapes'],
+  ['candidates', 'Candidate placements'],
+  ['selectedCandidate', 'Selected candidate'],
+  ['scores', 'Candidate scores'],
+  ['depth', 'Depth values'],
+  ['tips', 'Growth tips'],
+];
+
+const INITIAL_SEED = 2718;
+
+export function App() {
+  const [mode, setMode] = useState<'lab' | 'gallery'>('lab');
+  const [solver, setSolver] = useState<SolverConfig>(DEFAULT_SOLVER);
+  const solverRef = useRef(solver);
+  solverRef.current = solver;
+  const [plant, setPlant] = useState<Plant>(() => growPlantTo(INITIAL_SEED, 16, DEFAULT_SOLVER, undefined, 0));
+  const plantRef = useRef(plant);
+  plantRef.current = plant;
+  const [version, setVersion] = useState(0);
+  const [clock, setClock] = useState(plant.clock);
+  const [seedText, setSeedText] = useState(String(INITIAL_SEED));
+  const [auto, setAuto] = useState(false);
+  const [speed, setSpeed] = useState(1.5);
+  const [batch, setBatch] = useState(10);
+  const [debug, setDebug] = useState<DebugFlags>(NO_DEBUG);
+  const [animate, setAnimate] = useState(true);
+  const [grid, setGrid] = useState(false);
+  const [track, setTrack] = useState(false);
+  const [senescence, setSenescence] = useState(false);
+  const [panel, setPanel] = useState(true);
+  const [selection, setSelection] = useState<{ id: string; kind: string } | null>(null);
+  const [lastSolve, setLastSolve] = useState<SolveDebug | null>(null);
+  const [fps, setFps] = useState(0);
+  const [message, setMessage] = useState('');
+  const sceneRef = useRef<SceneHandle>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const touch = useCallback(() => {
+    setVersion((v) => v + 1);
+    setClock(plantRef.current.clock);
+  }, []);
+
+  const replacePlant = useCallback((p: Plant) => {
+    plantRef.current = p;
+    setPlant(p);
+    setClock(p.clock);
+    setVersion((v) => v + 1);
+    setSelection(null);
+    setLastSolve(null);
+    setSeedText(String(p.seed));
+  }, []);
+
+  const flash = (text: string): void => {
+    setMessage(text);
+    window.setTimeout(() => setMessage((m) => (m === text ? '' : m)), 3500);
+  };
+
+  /* ---------------------------------------------------------- growth */
+  const seedValue = (): number => {
+    const n = parseInt(seedText, 10);
+    return Number.isFinite(n) ? Math.abs(n) : 0;
+  };
+  const newPlant = (seed: number): void => replacePlant(createPlant(seed, undefined, solver));
+  const grow = (n: number): void => {
+    const dbg = growNodes(plantRef.current, n, solverRef.current);
+    if (dbg) setLastSolve(dbg);
+    touch();
+  };
+  const develop = (dt: number): void => {
+    advanceTime(plantRef.current, dt, solverRef.current, false);
+    touch();
+  };
+
+  // accelerated automatic growth: wall-clock time is converted to plastochrons
+  useEffect(() => {
+    if (!auto) return;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (ms: number): void => {
+      const dt = Math.min(0.1, (ms - last) / 1000) * speed;
+      last = ms;
+      const dbg = advanceTime(plantRef.current, dt, solverRef.current, true);
+      if (dbg) {
+        setLastSolve(dbg);
+        setVersion((v) => v + 1);
+      }
+      setClock(plantRef.current.clock);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [auto, speed]);
+
+  /* ---------------------------------------------------------- genome */
+  const setGene = <K extends keyof Genome>(key: K, value: Genome[K]): void => {
+    plantRef.current.genome = { ...plantRef.current.genome, [key]: value };
+    touch();
+  };
+  const setHabit = (habit: GrowthHabit): void => {
+    const p = plantRef.current;
+    p.genome = { ...p.genome, habit };
+    touch();
+  };
+  const regenerate = (): void => {
+    const p = plantRef.current;
+    const events = p.history.filter((e) => e.type !== 'develop').length;
+    const patch: Partial<Genome> = {};
+    for (const c of GENOME_CONTROLS) (patch as Record<string, unknown>)[c.key] = p.genome[c.key];
+    patch.habit = p.genome.habit;
+    replacePlant(growPlantTo(p.seed, Math.max(2, events), solver, patch, 0));
+  };
+
+  /* ----------------------------------------------------- persistence */
+  const exportJson = (): void => download(`nepenthes-${plant.seed}.json`, serializePlant(plantRef.current, solver), 'application/json');
+  const importJson = async (file: File): Promise<void> => {
+    try {
+      const { plant: p, solver: s } = deserializePlant(await file.text());
+      setSolver(s);
+      replacePlant(p);
+      flash(`Imported plant ${p.id}${p.algorithmVersion !== GROWTH_ALGORITHM_VERSION ? ` (grown with algorithm ${p.algorithmVersion})` : ''}`);
+    } catch (err) {
+      flash(`Import failed: ${(err as Error).message}`);
+    }
+  };
+  const exportSvg = (): void => {
+    const out = sceneRef.current?.exportSvg();
+    if (out) download(`nepenthes-${plant.seed}.svg`, out.svg, 'image/svg+xml');
+  };
+  const exportPng = async (): Promise<void> => {
+    const out = sceneRef.current?.exportSvg();
+    if (!out) return;
+    try {
+      download(`nepenthes-${plant.seed}.png`, await svgToPng(out.svg, out.width, out.height, 2));
+    } catch (err) {
+      flash(`PNG export failed: ${(err as Error).message}`);
+    }
+  };
+
+  /* -------------------------------------------------------- selection */
+  const onSelect = useCallback((id: string | null, kind: string | null) => {
+    setSelection(id && kind ? { id, kind } : null);
+  }, []);
+  const focusPitcher = (p: Pitcher): void => {
+    const leaf = plantRef.current.leaves[p.leafId];
+    const c = chainPose(plantRef.current, leaf, plantRef.current.clock);
+    const at = c.attach ?? p.attach;
+    sceneRef.current?.focus({ x: at.x, y: at.y - p.size * 0.45 }, Math.min(8, 320 / p.size));
+  };
+
+  const stats = useMemo(() => {
+    const s = plantStats(plant);
+    return { ...s, ...countCollisions(plant) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plant, version]);
+  const g = plant.genome;
+  const setS = (patch: Partial<SolverConfig>): void => setSolver((s) => ({ ...s, ...patch }));
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <h1>
+          Nepenthes Lab <small>procedural pitcher-plant renderer</small>
+        </h1>
+        <div className="tabs">
+          <button className={mode === 'lab' ? 'active' : ''} onClick={() => setMode('lab')}>
+            Lab
+          </button>
+          <button
+            className={mode === 'gallery' ? 'active' : ''}
+            onClick={() => {
+              setAuto(false);
+              setMode('gallery');
+            }}
+          >
+            Gallery
+          </button>
+        </div>
+        {mode === 'lab' && (
+          <div className="stats">
+            <span>
+              stage <b>{plant.stage}</b>
+            </span>
+            <span>
+              vines <b>{stats.vines}</b>
+            </span>
+            <span>
+              nodes <b>{stats.nodes}</b>
+            </span>
+            <span>
+              leaves <b>{stats.leaves}</b>
+            </span>
+            <span>
+              pitchers <b>{stats.pitchers}</b>
+            </span>
+            <span>
+              clock <b>{clock.toFixed(1)}</b>
+            </span>
+            {animate && (
+              <span>
+                <b>{fps.toFixed(0)}</b> fps
+              </span>
+            )}
+          </div>
+        )}
+      </header>
+
+      {mode === 'gallery' ? (
+        <Gallery
+          solver={solver}
+          onOpen={(p) => {
+            replacePlant(p);
+            setMode('lab');
+          }}
+        />
+      ) : (
+        <div className="main">
+          <div className="viewport">
+            <PlantScene
+              ref={sceneRef}
+              plant={plant}
+              version={version}
+              clock={clock}
+              uid="lab"
+              selectedId={selection?.id ?? null}
+              onSelect={onSelect}
+              debug={debug}
+              lastSolve={lastSolve}
+              animate={animate}
+              showGrid={grid}
+              senescence={senescence}
+              autoTrack={track}
+              onFps={setFps}
+            />
+            <div className="badge">
+              <b>seed {plant.seed}</b> · {g.habit} · lower: {g.lowerFamily} · upper: {g.upperFamily}
+              {message && <div>{message}</div>}
+            </div>
+            <div className="hud">
+              <button className="primary" onClick={() => grow(1)}>
+                Grow node
+              </button>
+              <button className={auto ? 'active' : ''} onClick={() => setAuto(!auto)}>
+                {auto ? 'Pause growth' : 'Auto grow'}
+              </button>
+              <button onClick={() => sceneRef.current?.fit()}>Fit plant</button>
+              <button onClick={() => sceneRef.current?.reset()}>Reset camera</button>
+              {selection?.kind === 'pitcher' && plant.pitchers[selection.id] && <button onClick={() => focusPitcher(plant.pitchers[selection.id])}>Focus pitcher</button>}
+            </div>
+            <button className="panel-toggle" onClick={() => setPanel(!panel)}>
+              {panel ? 'Hide panel ›' : '‹ Controls'}
+            </button>
+          </div>
+
+          {panel && (
+            <aside className="panel">
+              <Section title="Plant generation" open>
+                <Row>
+                  <input type="number" value={seedText} onChange={(e) => setSeedText(e.target.value)} style={{ flex: 1 }} aria-label="Seed" />
+                  <button
+                    onClick={() => {
+                      const s = randomSeed();
+                      setSeedText(String(s));
+                      newPlant(s);
+                    }}
+                  >
+                    Randomise
+                  </button>
+                </Row>
+                <Row>
+                  <button className="primary" onClick={() => newPlant(seedValue())}>
+                    Generate new plant
+                  </button>
+                  <button onClick={() => newPlant(plant.seed)}>Reset to seedling</button>
+                </Row>
+                <Row>
+                  <button onClick={() => grow(1)}>Grow one node</button>
+                  <button onClick={() => grow(batch)}>Grow {batch} nodes</button>
+                </Row>
+                <Slider label="Batch size" min={2} max={60} step={1} value={batch} onChange={setBatch} />
+                <Row>
+                  <button onClick={() => develop(1)}>Advance time +1</button>
+                  <button onClick={() => develop(8)}>+8 (mature all)</button>
+                </Row>
+                <Row>
+                  <button className={auto ? 'active' : ''} onClick={() => setAuto(!auto)}>
+                    {auto ? 'Stop automatic growth' : 'Start automatic growth'}
+                  </button>
+                </Row>
+                <Slider label="Growth speed" min={0.1} max={12} step={0.1} value={speed} onChange={setSpeed} format={(v) => `${v.toFixed(1)}×`} />
+                <Toggle label="Camera follows growth" checked={track} onChange={setTrack} />
+                <Note kind="info">Time is measured in plastochrons (one node per unit). Speed is plastochrons per second.</Note>
+              </Section>
+
+              <Section title="Genome" hint="future growth">
+                <Note kind="future">Sliders change the genome for growth from now on. Existing organs keep their stored geometry.</Note>
+                <label className="slider">
+                  <span className="slider-label">Growth habit</span>
+                  <select value={g.habit} onChange={(e) => setHabit(e.target.value as GrowthHabit)}>
+                    {HABITS.map((h) => (
+                      <option key={h}>{h}</option>
+                    ))}
+                  </select>
+                </label>
+                {GENOME_CONTROLS.map((c) => (
+                  <Slider key={c.key} label={c.label} min={c.min} max={c.max} step={c.step} value={g[c.key] as number} onChange={(v) => setGene(c.key, v as never)} />
+                ))}
+                <Toggle
+                  label="Trellis attractor (vertical stake)"
+                  checked={plant.scene.trellisX !== null}
+                  onChange={(on) => {
+                    plantRef.current.scene = { ...plantRef.current.scene, trellisX: on ? 0 : null };
+                    touch();
+                  }}
+                />
+                <Note kind="regen">Regenerating discards this plant and regrows seed {plant.seed} from a seedling with the values above.</Note>
+                <button className="warn" onClick={regenerate}>
+                  Regenerate entire plant with these genes
+                </button>
+              </Section>
+
+              <Section title="Spatial solver" hint="future growth">
+                <Slider label="Candidates" min={1} max={96} step={1} value={solver.candidateCount} onChange={(v) => setS({ candidateCount: v })} />
+                <Slider label="Leaf overlap tol." min={0} max={1} step={0.01} value={solver.leafOverlapTolerance} onChange={(v) => setS({ leafOverlapTolerance: v })} />
+                <Slider label="Pitcher overlap tol." min={0} max={0.6} step={0.01} value={solver.pitcherOverlapTolerance} onChange={(v) => setS({ pitcherOverlapTolerance: v })} />
+                <Slider label="Leaf overlap wt." min={0} max={4} step={0.05} value={solver.leafOverlapPenalty} onChange={(v) => setS({ leafOverlapPenalty: v })} />
+                <Slider label="Pitcher overlap wt." min={0} max={4} step={0.05} value={solver.pitcherOverlapPenalty} onChange={(v) => setS({ pitcherOverlapPenalty: v })} />
+                <Slider label="Visibility priority" min={0} max={4} step={0.05} value={solver.visibilityPriority} onChange={(v) => setS({ visibilityPriority: v })} />
+                <Slider label="Curvature penalty" min={0} max={4} step={0.05} value={solver.curvaturePenalty} onChange={(v) => setS({ curvaturePenalty: v })} />
+                <Slider label="Direction pref." min={0} max={4} step={0.05} value={solver.directionPreference} onChange={(v) => setS({ directionPreference: v })} />
+                <Slider label="Depth separation" min={0} max={4} step={0.05} value={solver.depthSeparation} onChange={(v) => setS({ depthSeparation: v })} />
+                <Slider label="Crowding penalty" min={0} max={4} step={0.05} value={solver.crowdingPenalty} onChange={(v) => setS({ crowdingPenalty: v })} />
+                <button onClick={() => setSolver(DEFAULT_SOLVER)}>Reset solver defaults</button>
+                {lastSolve && (
+                  <Note kind="info">
+                    Last event #{lastSolve.eventIndex} on {lastSolve.vineId}: {lastSolve.candidates.length} candidates, {lastSolve.candidates.filter((c) => c.valid).length} valid, pitcher {lastSolve.outcome}, {lastSolve.ms.toFixed(1)} ms.
+                  </Note>
+                )}
+              </Section>
+
+              <Section title="View & debug">
+                <div className="toggles">
+                  {DEBUG_LABELS.map(([key, label]) => (
+                    <Toggle key={key} label={label} checked={debug[key]} onChange={(v) => setDebug((d) => ({ ...d, [key]: v }))} />
+                  ))}
+                  <Toggle label="Grid" checked={grid} onChange={setGrid} />
+                  <Toggle label="Ambient animation" checked={animate} onChange={setAnimate} />
+                  <Toggle label="Pitcher senescence" checked={senescence} onChange={setSenescence} />
+                </div>
+                <Note kind="info">Candidate overlays show the most recent growth event. Debug overlays are drawn at rest pose.</Note>
+              </Section>
+
+              <Section title="Inspector" open>
+                <Inspector plant={plant} selectedId={selection?.id ?? null} kind={selection?.kind ?? null} onChange={touch} onFocus={focusPitcher} />
+              </Section>
+
+              <Section title="Statistics">
+                <div className="statgrid">
+                  <span>Vines</span>
+                  <span>{stats.vines}</span>
+                  <span>Growth nodes</span>
+                  <span>{stats.nodes}</span>
+                  <span>Leaves</span>
+                  <span>{stats.leaves}</span>
+                  <span>Pitchers</span>
+                  <span>{stats.pitchers}</span>
+                  <span>Deferred pitchers</span>
+                  <span>{stats.deferred}</span>
+                  <span>Overlapping pitcher pairs</span>
+                  <span>{stats.pitcherPairs}</span>
+                  <span>Pitchers behind foliage</span>
+                  <span>{stats.coveredPitchers}</span>
+                  <span>Average candidate score</span>
+                  <span>{stats.avgScore.toFixed(2)}</span>
+                  <span>Solve time (avg / last)</span>
+                  <span>
+                    {stats.avgSolveMs.toFixed(1)} / {stats.lastSolveMs.toFixed(1)} ms
+                  </span>
+                  <span>Frame rate</span>
+                  <span>{animate ? `${fps.toFixed(0)} fps` : 'animation off'}</span>
+                  <span>Algorithm</span>
+                  <span>v{plant.algorithmVersion}</span>
+                </div>
+              </Section>
+
+              <Section title="Persistence">
+                <Row>
+                  <button onClick={() => flash(saveToStorage(plantRef.current, solver) ? 'Saved to this browser.' : 'Saving failed (storage unavailable).')}>Save plant</button>
+                  <button
+                    onClick={() => {
+                      const loaded = loadFromStorage();
+                      if (!loaded) return flash('No saved plant found.');
+                      setSolver(loaded.solver);
+                      replacePlant(loaded.plant);
+                      flash('Loaded saved plant.');
+                    }}
+                  >
+                    Load saved
+                  </button>
+                </Row>
+                <Row>
+                  <button onClick={exportJson}>Export JSON</button>
+                  <button onClick={() => fileRef.current?.click()}>Import JSON</button>
+                </Row>
+                <Row>
+                  <button onClick={exportSvg}>Export SVG</button>
+                  <button onClick={exportPng}>Export PNG</button>
+                </Row>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="application/json,.json"
+                  hidden
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void importJson(f);
+                    e.target.value = '';
+                  }}
+                />
+              </Section>
+            </aside>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

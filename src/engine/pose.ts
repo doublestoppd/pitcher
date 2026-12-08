@@ -1,0 +1,203 @@
+import { add, clamp, cubic, cubicTangent, dist, fromAngle, lerp, mul, norm, smoothstep } from './geometry';
+import type { Mat } from './geometry';
+import { leafLocalGeom, leafPose, leafTipWorld, matureLeaf } from './leafShape';
+import type { LeafLocalGeom, LeafPose } from './leafShape';
+import { buildPitcherGeom, pitcherAttachDir, pitcherDevPose, pitcherMatrix } from './pitcherShape';
+import type { PitcherDevPose, PitcherGeom } from './pitcherShape';
+import { LEAF_DURATION, PITCHER_DURATION } from './types';
+import type { GrowthNode, Leaf, Pitcher, Plant, Tendril, Vec, Vine } from './types';
+
+/**
+ * Current pose of organs at a given developmental clock (and optional ambient
+ * sway). Everything is derived top-down — leaf, then its tendril origin, then
+ * the pitcher — so attached organs can never visibly separate.
+ */
+
+export const leafGrowthAt = (leaf: Leaf, clock: number): number => clamp((clock - leaf.bornAt) / LEAF_DURATION);
+export const pitcherDevAt = (p: Pitcher, clock: number): number => clamp((clock - p.bornAt) / PITCHER_DURATION);
+export const tendrilExtAt = (t: Tendril, clock: number): number =>
+  lerp(0.25, 1, smoothstep(0, 2.2, clock - t.bornAt));
+
+export interface Sway {
+  leafRot: number;
+  pitcherDx: number;
+  pitcherRot: number;
+}
+
+export const NO_SWAY: Sway = { leafRot: 0, pitcherDx: 0, pitcherRot: 0 };
+
+export interface ChainPose {
+  growth: number;
+  leafPose: LeafPose;
+  leafGeom: LeafLocalGeom;
+  /** World rotation of the leaf's local frame. */
+  leafRot: number;
+  tip: Vec;
+  tipAngle: number;
+  tendril: Tendril | null;
+  tendrilPts: Vec[] | null;
+  tendrilWidths: number[] | null;
+  pitcher: Pitcher | null;
+  pitcherGeom: PitcherGeom | null;
+  dev: PitcherDevPose | null;
+  attach: Vec | null;
+  tilt: number;
+  matrix: Mat | null;
+}
+
+const TENDRIL_SAMPLES = 32;
+
+/** Sampled centreline of a tendril between its two anchors. */
+export function tendrilPoints(t: Tendril, p0: Vec, tipAngle: number, p3: Vec, endDir: Vec, samples = TENDRIL_SAMPLES): Vec[] {
+  const chord = dist(p0, p3);
+  const d0 = fromAngle(tipAngle); // leaves the leaf tip along the midrib, then gravity takes over
+  const c1 = add(add(p0, mul(d0, t.h0 * chord)), { x: 0, y: t.sag * chord });
+  const c2 = add(p3, mul(endDir, -t.h1 * chord));
+  const pts: Vec[] = [];
+  let coilT: Vec | null = null;
+  let coilN: Vec | null = null;
+  let r = 0;
+  const window = 0.17;
+  if (t.coil) {
+    coilT = norm(cubicTangent(p0, c1, c2, p3, t.coil.t));
+    coilN = { x: -coilT.y, y: coilT.x };
+    if (coilN.y < 0) coilN = { x: -coilN.x, y: -coilN.y }; // loops hang downward
+    r = Math.min(t.coil.radius, chord * 0.16);
+  }
+  for (let i = 0; i <= samples; i++) {
+    const tt = i / samples;
+    let p = cubic(p0, c1, c2, p3, tt);
+    if (t.coil && coilT && coilN) {
+      const k = (tt - (t.coil.t - window)) / (2 * window);
+      if (k > 0 && k < 1) {
+        const phi = k * Math.PI * 2 * t.coil.turns;
+        p = {
+          x: p.x + r * ((1 - Math.cos(phi)) * coilN.x + Math.sin(phi) * coilT.x),
+          y: p.y + r * ((1 - Math.cos(phi)) * coilN.y + Math.sin(phi) * coilT.y),
+        };
+      }
+    }
+    pts.push(p);
+  }
+  return pts;
+}
+
+export function tendrilHalfWidths(t: Tendril, endWidth: number, samples = TENDRIL_SAMPLES): number[] {
+  const out: number[] = [];
+  for (let i = 0; i <= samples; i++) {
+    const k = i / samples;
+    const thin = Math.min(t.widthBase, Math.max(t.widthEnd, 0.5)) * 0.7;
+    const w = k < 0.5 ? lerp(t.widthBase, thin, smoothstep(0, 0.5, k)) : lerp(thin, endWidth, smoothstep(0.62, 1, k));
+    out.push(Math.max(0.3, w));
+  }
+  return out;
+}
+
+/** Pose of a leaf and everything hanging from it. */
+export function chainPose(plant: Plant, leaf: Leaf, clock: number, sway: Sway = NO_SWAY): ChainPose {
+  const growth = leafGrowthAt(leaf, clock);
+  const pose = leafPose(leaf, growth);
+  let geom: LeafLocalGeom;
+  let tip: Vec;
+  let tipAngle: number;
+  if (growth >= 1 && sway.leafRot === 0) {
+    const m = matureLeaf(leaf);
+    geom = m.geom;
+    tip = m.tip;
+    tipAngle = m.tipAngle;
+  } else {
+    geom = growth >= 1 ? matureLeaf(leaf).geom : leafLocalGeom(leaf, pose);
+    const w = leafTipWorld(leaf, pose, geom, sway.leafRot);
+    tip = w.tip;
+    tipAngle = w.tipAngle;
+  }
+  const out: ChainPose = {
+    growth,
+    leafPose: pose,
+    leafGeom: geom,
+    leafRot: pose.angle + sway.leafRot,
+    tip,
+    tipAngle,
+    tendril: null,
+    tendrilPts: null,
+    tendrilWidths: null,
+    pitcher: null,
+    pitcherGeom: null,
+    dev: null,
+    attach: null,
+    tilt: 0,
+    matrix: null,
+  };
+  const tendril = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
+  if (!tendril) return out;
+  out.tendril = tendril;
+  const leafScale = pose.scale;
+  const pitcher = tendril.pitcherId ? plant.pitchers[tendril.pitcherId] : null;
+  if (!pitcher) {
+    const ext = tendrilExtAt(tendril, clock) * leafScale;
+    const end = { x: tip.x + tendril.restOffset.x * ext + sway.pitcherDx * 0.5, y: tip.y + tendril.restOffset.y * ext };
+    out.tendrilPts = tendrilPoints(tendril, tip, tipAngle, end, fromAngle(tendril.freeEndAngle));
+    out.tendrilWidths = tendrilHalfWidths(tendril, tendril.widthEnd).map((w) => w * lerp(0.5, 1, leafScale));
+    return out;
+  }
+  const dev = pitcherDevPose(pitcherDevAt(pitcher, clock));
+  const ext = dev.extension * lerp(0.3, 1, leafScale);
+  const attach = {
+    x: tip.x + tendril.restOffset.x * ext + sway.pitcherDx,
+    y: tip.y + tendril.restOffset.y * ext,
+  };
+  const tilt = pitcher.tilt + sway.pitcherRot;
+  const pg = buildPitcherGeom(pitcher.shape);
+  out.pitcher = pitcher;
+  out.pitcherGeom = pg;
+  out.dev = dev;
+  out.attach = attach;
+  out.tilt = tilt;
+  out.matrix = pitcherMatrix(pitcher, attach, tilt, dev.scale, dev.widthMul);
+  out.tendrilPts = tendrilPoints(tendril, tip, tipAngle, attach, pitcherAttachDir(pitcher, pg, tilt));
+  const endWidth = Math.max(tendril.widthEnd, pg.half[0] * pitcher.size * dev.scale * 0.95);
+  out.tendrilWidths = tendrilHalfWidths(tendril, endWidth).map((w) => w * lerp(0.55, 1, leafScale));
+  return out;
+}
+
+/* ------------------------------------------------------------------ stems */
+
+export interface StemSegment {
+  node: GrowthNode;
+  p0: Vec;
+  c1: Vec;
+  c2: Vec;
+  p3: Vec;
+}
+
+export function vineSegments(plant: Plant, vine: Vine): StemSegment[] {
+  const out: StemSegment[] = [];
+  let prevPos = vine.origin;
+  let prevHeading = vine.heading0;
+  for (const id of vine.nodeIds) {
+    const node = plant.nodes[id];
+    out.push({
+      node,
+      p0: prevPos,
+      c1: add(prevPos, fromAngle(prevHeading, node.handleOut)),
+      c2: add(node.pos, fromAngle(node.heading, -node.handleIn)),
+      p3: node.pos,
+    });
+    prevPos = node.pos;
+    prevHeading = node.heading;
+  }
+  return out;
+}
+
+/** Stem radius at a node; thickens gradually with age, within limits. */
+export function stemRadius(plant: Plant, vine: Vine, bornAt: number, clock: number): number {
+  const age = Math.max(0, clock - bornAt);
+  const base = plant.genome.stemThickness * vine.thicknessScale;
+  return base * (0.3 + 0.7 * smoothstep(0, 9, age)) * (1 + 0.3 * smoothstep(10, 70, age));
+}
+
+export function vineTip(plant: Plant, vine: Vine): { pos: Vec; heading: number } {
+  if (!vine.nodeIds.length) return { pos: vine.origin, heading: vine.heading0 };
+  const n = plant.nodes[vine.nodeIds[vine.nodeIds.length - 1]];
+  return { pos: n.pos, heading: n.heading };
+}

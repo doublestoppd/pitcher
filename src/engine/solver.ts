@@ -1,0 +1,689 @@
+import { adjust } from './color';
+import { add, angleDiff, clamp, fromAngle, lerp, smoothstep, wrapAngle } from './geometry';
+import { matureLeaf } from './leafShape';
+import { PITCHER_FAMILIES } from './pitcherShape';
+import { stemRadius, vineTip } from './pose';
+import type { StemSegment } from './pose';
+import { Rng, rngFor } from './rng';
+import { getIndex, leafCircles, pitcherCircles, stemCircles, tendrilCircles } from './spatial';
+import type { Circle, SpatialIndex } from './spatial';
+import { PITCHER_DELAY } from './types';
+import type { GrowthNode, Leaf, Pitcher, PitcherAppearance, PitcherShapeParams, Plant, SolverConfig, Tendril, Vec, Vine } from './types';
+
+/**
+ * Candidate generation and composition scoring.
+ *
+ * For every new node the solver proposes N deterministic arrangements of
+ * (stem segment, leaf, tendril, pitcher), measures each against the existing
+ * plant through the spatial index, and keeps the best valid one. Existing
+ * organs are never moved. If no arrangement can hold a pitcher cleanly, the
+ * pitcher is adjusted (smaller, nearer the viewer, different tendril) and, as a
+ * last resort, deferred: the leaf keeps a bare tendril.
+ */
+
+export interface ScoreTerms {
+  pitcherOverlap: number;
+  occluded: number;
+  covering: number;
+  leafOverlap: number;
+  tangle: number;
+  ground: number;
+  pot: number;
+  tendril: number;
+  curvature: number;
+  crowding: number;
+  genome: number;
+  direction: number;
+  space: number;
+  balance: number;
+}
+
+export interface CandidateDebug {
+  index: number;
+  score: number;
+  valid: boolean;
+  chosen: boolean;
+  terms: ScoreTerms;
+  nodePos: Vec;
+  leafMid: Vec[];
+  pitcherCircles: Array<{ x: number; y: number; r: number }>;
+}
+
+export interface SolveDebug {
+  eventIndex: number;
+  vineId: string;
+  from: Vec;
+  candidates: CandidateDebug[];
+  chosen: number;
+  outcome: 'placed' | 'adjusted' | 'deferred' | 'none';
+  ms: number;
+}
+
+export interface Arrangement {
+  node: GrowthNode;
+  leaf: Leaf;
+  tendril: Tendril | null;
+  pitcher: Pitcher | null;
+  circles: Circle[];
+  score: number;
+  wander: number;
+  debug: SolveDebug;
+}
+
+const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
+/* ---------------------------------------------------------------- habits */
+
+const UP = -Math.PI / 2;
+
+/** Heading the vine would like to take at this point, given the plant's growth habit. */
+export function targetHeading(plant: Plant, vine: Vine, pos: Vec, ontogeny: number): number {
+  const g = plant.genome;
+  const e = Math.max(0, ontogeny - g.juvenileNodes);
+  const side = vine.side;
+  let target = UP + g.growthLean;
+  switch (g.habit) {
+    case 'upright':
+      target += side * 0.06;
+      break;
+    case 'arching':
+      target += side * smoothstep(3, 18, e) * 2.05;
+      break;
+    case 'climbing':
+      break;
+    case 'spreading':
+      target += side * (0.55 + 0.4 * smoothstep(0, 10, e));
+      break;
+    case 'trailing':
+      target += side * smoothstep(0, 10, e) * 2.85;
+      break;
+  }
+  if (vine.kind !== 'main' && g.habit !== 'trailing' && g.habit !== 'arching') target += side * 0.28;
+  if (plant.scene.trellisX !== null && e > 0) {
+    target = UP + clamp((plant.scene.trellisX - pos.x) * 0.014, -0.8, 0.8);
+  }
+  // keep clear of the ground: level out instead of diving into it
+  const clearance = plant.scene.groundY - pos.y;
+  if (clearance < 90 && Math.sin(target) > 0) {
+    const flat = Math.cos(target) >= 0 ? -0.12 : Math.PI + 0.12;
+    target = wrapAngle(target + angleDiff(flat, target) * smoothstep(90, 30, clearance));
+  }
+  return wrapAngle(target);
+}
+
+/* -------------------------------------------------- per-organ identities */
+
+interface PitcherIdentity {
+  morph: 'lower' | 'upper';
+  assetId: string;
+  shape: PitcherShapeParams;
+  appearance: PitcherAppearance;
+  size: number;
+  coil: boolean;
+}
+
+/** Properties that belong to the pitcher itself, drawn from its own id-keyed stream. */
+function pitcherIdentity(plant: Plant, pitcherId: string, ontogeny: number): PitcherIdentity {
+  const g = plant.genome;
+  const r = rngFor(plant.seed, pitcherId, 'identity');
+  const morph = ontogeny >= g.upperTransition ? 'upper' : 'lower';
+  const family = morph === 'lower' ? g.lowerFamily : g.upperFamily;
+  const fam = PITCHER_FAMILIES[family];
+  const base = morph === 'lower' ? g.lowerPitcher : g.upperPitcher;
+  const shape: PitcherShapeParams = {
+    family,
+    morph,
+    widthScale: g.pitcherGirth * (1 + 0.09 * r.spread()),
+    bellyShift: 0.05 * r.spread(),
+    mouthTilt: fam.mouthTilt * (1 + 0.2 * r.spread()),
+    mouthOpen: fam.mouthOpen * (1 + 0.12 * r.spread()),
+    hookAngle: (morph === 'lower' ? 1.3 : 1.55) + r.next() * 0.45,
+    hookLength: fam.hookLength * (1 + 0.15 * r.spread()),
+    rimWidth: fam.rimWidth * (1 + 0.22 * r.spread()),
+    lidSize: fam.lidSize * (1 + 0.08 * r.spread()),
+    lidOpenAngle: r.range(0.6, 1.0),
+    wingWidth: morph === 'lower' ? r.range(0.022, 0.042) : 0,
+  };
+  const appearance: PitcherAppearance = {
+    body: adjust(base.body, r.spread() * 6, r.spread() * 0.04, r.spread() * 0.045),
+    secondary: adjust(base.secondary, r.spread() * 6, r.spread() * 0.04, r.spread() * 0.04),
+    rim: adjust(base.rim, r.spread() * 6, r.spread() * 0.04, r.spread() * 0.04),
+    lid: adjust(base.lid, r.spread() * 6, r.spread() * 0.04, r.spread() * 0.04),
+    pattern: base.pattern,
+    patternDensity: clamp(base.patternDensity + r.spread() * 0.15, 0.05, 1),
+  };
+  const size =
+    g.pitcherSize * fam.stature * lerp(0.5, 1, smoothstep(1, g.juvenileNodes + 4, ontogeny)) * (1 + 0.1 * r.spread());
+  return { morph, assetId: `pitcher:${family}:${morph}`, shape, appearance, size, coil: morph === 'upper' && r.chance(g.tendrilCoil) };
+}
+
+/* -------------------------------------------------------- construction */
+
+interface Ctx {
+  plant: Plant;
+  vine: Vine;
+  solver: SolverConfig;
+  index: SpatialIndex;
+  eventIndex: number;
+  nodeIndex: number;
+  ontogeny: number;
+  nodeId: string;
+  tip: { pos: Vec; heading: number };
+  target: number;
+  wander: number;
+  wantsPitcher: boolean;
+  identity: PitcherIdentity | null;
+  centroidX: number;
+}
+
+interface Built {
+  node: GrowthNode;
+  seg: StemSegment;
+  leaf: Leaf;
+  /** Mean squared normalised deviation from the genome's nominal values. */
+  deviation: number;
+  turn: number;
+}
+
+function buildNodeAndLeaf(ctx: Ctx, r: Rng, nominal: boolean): Built {
+  const { plant, vine } = ctx;
+  const g = plant.genome;
+  const o = ctx.ontogeny;
+  const sp = (): number => (nominal ? 0 : r.spread());
+  const maturity = smoothstep(g.juvenileNodes - 1.5, g.juvenileNodes + 4, o);
+
+  // --- stem segment
+  const dTurn = sp();
+  const dLen = sp();
+  const baseTurn = clamp(angleDiff(ctx.target, ctx.tip.heading) * 0.34, -0.42, 0.42) + ctx.wander;
+  const turn = (baseTurn + dTurn * (0.16 + g.stemCurvature * 0.5)) * lerp(0.5, 1, maturity);
+  const heading = wrapAngle(ctx.tip.heading + turn);
+  const nominalLen = lerp(5.5 + g.internodeLength * 0.06, g.internodeLength, maturity) * vine.thicknessScale ** 0.3;
+  const length = nominalLen * clamp(1 + dLen * (g.internodeVariation + 0.12), 0.55, 1.6);
+  // advance along the average of the two tangents so the Bézier stays gentle
+  const midHeading = ctx.tip.heading + turn * 0.5;
+  const pos = add(ctx.tip.pos, fromAngle(midHeading, length));
+  const node: GrowthNode = {
+    id: ctx.nodeId,
+    vineId: vine.id,
+    index: ctx.nodeIndex,
+    ontogeny: o,
+    pos,
+    heading,
+    handleIn: length * 0.36,
+    handleOut: length * 0.36,
+    depth: vine.depth,
+    bornAt: plant.clock,
+    leafId: `${ctx.nodeId}.leaf`,
+    branchVineId: null,
+  };
+  const seg: StemSegment = {
+    node,
+    p0: ctx.tip.pos,
+    c1: add(ctx.tip.pos, fromAngle(ctx.tip.heading, node.handleOut)),
+    c2: add(pos, fromAngle(heading, -node.handleIn)),
+    p3: pos,
+  };
+
+  // --- leaf
+  const dPsi = sp();
+  const dDiv = sp();
+  const dBend = sp();
+  const dSize = sp();
+  const dDepth = sp();
+  const psi = vine.phase + o * g.phyllotaxis + dPsi * g.angularVariation;
+  const lateral = Math.abs(Math.cos(psi));
+  const side = Math.cos(psi) >= 0 ? 1 : -1;
+  const toward = Math.sin(psi);
+  const divergence = clamp(g.leafAngle * (0.5 + 0.5 * lateral) * (1 + 0.22 * dDiv), 0.5, 1.75);
+  const angle = wrapAngle(heading + side * divergence);
+  const hangs = Math.sin(angle) > 0.25;
+  const bendSign = Math.cos(angle) >= 0 ? 1 : -1;
+  const bendMag =
+    g.leafCurvature * (0.75 + 0.35 * dBend) * (1 + 0.35 * (1 - lateral)) * (hangs ? 0.45 : 1) * lerp(0.75, 1, maturity);
+  const depth = clamp(vine.depth + toward * g.depthVariation * 0.55 + dDepth * 0.12, -1, 1);
+  const onto = lerp(0.46, 1, smoothstep(0, g.juvenileNodes + 2, o));
+  const length0 = g.leafLength * onto * (1 + 0.11 * dSize) * (1 + 0.05 * depth);
+  const idr = rngFor(plant.seed, node.leafId!, 'look');
+  const open = clamp((1 - lateral) * 0.75 + idr.next() * 0.4, 0, 1);
+  const faceNear = lerp(0.74, 1, open);
+  const faceFar = lerp(0.36, 0.94, open * open);
+  const leaf: Leaf = {
+    id: node.leafId!,
+    nodeId: node.id,
+    vineId: vine.id,
+    assetId: `leaf:${g.leafTemplate}`,
+    base: pos,
+    angle,
+    emergeAngle: heading,
+    length: length0,
+    width: length0 * g.leafWidth * (1 + 0.1 * idr.spread()),
+    lengthFactor: lerp(1, 0.64, Math.pow(1 - lateral, 1.5)),
+    bend: bendSign * bendMag,
+    wave: idr.spread() * 0.07,
+    faceNear,
+    faceFar,
+    flip: (Math.cos(angle) >= 0 ? 1 : -1) * (depth < -0.15 ? -1 : 1),
+    azimuth: wrapAngle(psi),
+    depth,
+    hueShift: idr.spread() * 5,
+    lightShift: idr.spread() * 0.03,
+    bornAt: plant.clock,
+    growth: 0,
+    stage: 'emerging',
+    tendrilId: null,
+  };
+  const deviation = (dTurn * dTurn + dLen * dLen * 0.5 + dPsi * dPsi + dDiv * dDiv * 0.5 + dBend * dBend * 0.3 + dSize * dSize * 0.3) / 3.6;
+  return { node, seg, leaf, deviation, turn };
+}
+
+interface PitcherTweak {
+  sizeMul: number;
+  front: boolean;
+  lengthMul: number;
+}
+
+function buildTendrilAndPitcher(ctx: Ctx, leaf: Leaf, r: Rng, tweak: PitcherTweak): { tendril: Tendril; pitcher: Pitcher; lengthRatio: number } {
+  const { plant } = ctx;
+  const g = plant.genome;
+  const id = ctx.identity!;
+  const scene = plant.scene;
+  const m = matureLeaf(leaf);
+  const nominal = g.tendrilLength * leaf.length * (id.morph === 'upper' ? 1.15 : 0.9);
+  const ratio = r.range(0.7, 1.35) * tweak.lengthMul;
+  const tl = nominal * ratio;
+  const hWorld = r.chance(0.5) ? 1 : -1;
+  const u = r.range(0.04, 0.5);
+  const vv = r.range(0.5, 1.05);
+  const size = id.size * tweak.sizeMul * (1 + 0.05 * leaf.depth);
+  const attach = { x: m.tip.x - hWorld * u * tl, y: m.tip.y + vv * tl };
+  // rest on the soil / standing surface rather than sinking into it
+  const overPot = Math.abs(attach.x) < scene.potWidth / 2 + size * 0.15;
+  const floor = overPot ? -size * 0.03 : scene.groundY - size * 0.05;
+  if (attach.y > floor) attach.y = Math.max(m.tip.y + size * 0.08, floor);
+  const pitcherDepth = clamp(leaf.depth + 0.06 + (tweak.front ? 0.35 : r.range(0, 0.22)), -1, 1);
+  const tendrilId = `${leaf.nodeId}.tendril`;
+  const pitcherId = `${leaf.nodeId}.pitcher`;
+  const tendril: Tendril = {
+    id: tendrilId,
+    leafId: leaf.id,
+    pitcherId,
+    depth: pitcherDepth - 0.01,
+    restOffset: { x: attach.x - m.tip.x, y: attach.y - m.tip.y },
+    h0: r.range(0.3, 0.6),
+    h1: r.range(0.3, 0.55),
+    sag: r.range(0.08, 0.42) * (0.4 + g.tendrilCurvature),
+    coil: id.coil ? { t: r.range(0.36, 0.6), radius: r.range(4, 8), turns: 1 } : null,
+    freeEndAngle: Math.PI / 2,
+    widthBase: clamp(leaf.width * 0.017, 0.55, 1.15),
+    widthEnd: 0.6,
+    bornAt: plant.clock + 0.3,
+    extension: 0,
+  };
+  const pitcher: Pitcher = {
+    id: pitcherId,
+    tendrilId,
+    leafId: leaf.id,
+    assetId: id.assetId,
+    morph: id.morph,
+    attach,
+    tilt: r.spread() * 0.11 - hWorld * 0.03,
+    size,
+    facing: id.morph === 'lower' ? hWorld : -hWorld,
+    depth: pitcherDepth,
+    shape: id.shape,
+    natural: { ...id.appearance },
+    appearance: { ...id.appearance },
+    theme: null,
+    bornAt: plant.clock + PITCHER_DELAY,
+    dev: 0,
+    stage: 'tendril',
+  };
+  return { tendril, pitcher, lengthRatio: ratio };
+}
+
+/** A tendril that carries no pitcher: short, drooping, with a curled tip. */
+function buildBareTendril(ctx: Ctx, leaf: Leaf): Tendril {
+  const g = ctx.plant.genome;
+  const r = rngFor(ctx.plant.seed, leaf.id, 'bare-tendril');
+  const tl = g.tendrilLength * leaf.length * r.range(0.3, 0.5);
+  const dir = Math.cos(leaf.angle) >= 0 ? 1 : -1;
+  return {
+    id: `${leaf.nodeId}.tendril`,
+    leafId: leaf.id,
+    pitcherId: null,
+    depth: leaf.depth + 0.01,
+    restOffset: { x: dir * tl * r.range(0.1, 0.4), y: tl * r.range(0.6, 0.9) },
+    h0: r.range(0.35, 0.6),
+    h1: r.range(0.25, 0.4),
+    sag: r.range(0, 0.2),
+    coil: { t: 0.8, radius: r.range(2.5, 4.5), turns: 1 },
+    freeEndAngle: Math.PI / 2 - dir * r.range(0.2, 0.9),
+    widthBase: clamp(leaf.width * 0.016, 0.5, 1.05),
+    widthEnd: 0.3,
+    bornAt: ctx.plant.clock + 0.3,
+    extension: 0,
+  };
+}
+
+/* ---------------------------------------------------------------- scoring */
+
+const zeroTerms = (): ScoreTerms => ({
+  pitcherOverlap: 0,
+  occluded: 0,
+  covering: 0,
+  leafOverlap: 0,
+  tangle: 0,
+  ground: 0,
+  pot: 0,
+  tendril: 0,
+  curvature: 0,
+  crowding: 0,
+  genome: 0,
+  direction: 0,
+  space: 0,
+  balance: 0,
+});
+
+function overlapFrac(c: Circle, o: Circle): number {
+  const d = Math.hypot(c.x - o.x, c.y - o.y);
+  const pen = c.r + o.r - d;
+  if (pen <= 0) return 0;
+  return Math.min(1, pen / (2 * Math.min(c.r, o.r)));
+}
+
+function groundAndPot(ctx: Ctx, c: Circle, terms: ScoreTerms, weight: number): void {
+  const s = ctx.plant.scene;
+  const under = c.y + c.r - s.groundY;
+  if (under > 0) terms.ground += Math.min(1.5, under / c.r) * weight;
+  if (c.y + c.r > 8 && c.y - c.r < s.potHeight) {
+    const half = s.potWidth / 2;
+    const inside = half + c.r * 0.6 - Math.abs(c.x);
+    const below = c.y + c.r - 8;
+    if (inside > 0 && below > 0) terms.pot += Math.min(1, Math.min(inside, below) / (2 * c.r)) * weight;
+  }
+}
+
+function scoreBase(ctx: Ctx, b: Built, stem: Circle[], leafCs: Circle[], terms: ScoreTerms): void {
+  const { index, solver } = ctx;
+  const vine = ctx.vine;
+  for (const c of stem) {
+    index.query(c.x, c.y, c.r, (o) => {
+      if (o.owner === vine.id) return;
+      const f = overlapFrac(c, o);
+      if (!f) return;
+      if (o.kind === 'pitcher') terms.covering += (f * (c.depth > o.depth ? 0.6 : 0.2)) / 3;
+      else if (o.kind === 'stem') terms.tangle += f * (o.owner === vine.parentVineId && ctx.nodeIndex < 2 ? 0 : 0.5);
+      else if (o.kind === 'leaf' && o.u > 0.3) terms.tangle += f * 0.08;
+    });
+    groundAndPot(ctx, c, terms, 1.5);
+  }
+  let overlap = 0;
+  for (const c of leafCs) {
+    index.query(c.x, c.y, c.r, (o) => {
+      const f = overlapFrac(c, o);
+      if (!f) return;
+      if (o.kind === 'pitcher') {
+        terms.covering += (f * (c.depth > o.depth ? 1 : 0.2)) / 3;
+      } else if (o.kind === 'leaf') {
+        if (c.u < 0.25 || o.u < 0.25) return;
+        const dz = Math.abs(c.depth - o.depth);
+        overlap += f * (1 + solver.depthSeparation * (1 - Math.min(1, dz / 0.3)));
+      } else if (o.kind === 'stem' && c.u > 0.3) {
+        terms.tangle += f * 0.12;
+      }
+    });
+    groundAndPot(ctx, c, terms, 0.5);
+  }
+  terms.leafOverlap = Math.max(0, overlap / leafCs.length - solver.leafOverlapTolerance);
+
+  // local density around the middle of the new leaf
+  const mid = leafCs[3];
+  const R = b.leaf.length * 0.75;
+  let weight = 0;
+  index.query(mid.x, mid.y, R, (o) => {
+    if (Math.hypot(o.x - mid.x, o.y - mid.y) > R) return;
+    weight += o.kind === 'pitcher' ? 2 : o.kind === 'leaf' ? 1 : 0.25;
+  });
+  terms.crowding = Math.min(2.5, weight / 34);
+
+  terms.curvature = (b.turn * b.turn) / 0.16;
+  terms.genome = b.deviation;
+  const err = angleDiff(ctx.target, b.node.heading);
+  terms.direction = Math.min(4, err * err);
+  const reach = clamp((mid.x - b.node.pos.x) / (b.leaf.length * 0.5), -1, 1);
+  terms.balance = -Math.sign(ctx.centroidX) * reach * Math.min(1, Math.abs(ctx.centroidX) / 70);
+}
+
+function scorePitcherPart(ctx: Ctx, leaf: Leaf, tendril: Tendril, pitcher: Pitcher, tCs: Circle[], pCs: Circle[], ratio: number, terms: ScoreTerms): void {
+  const { index } = ctx;
+  let minClear = Infinity;
+  const reach = pitcher.size * 0.55;
+  for (const c of pCs) {
+    index.query(c.x, c.y, c.r + reach, (o) => {
+      const d = Math.hypot(c.x - o.x, c.y - o.y);
+      const clear = d - c.r - o.r;
+      if (o.kind !== 'tendril' && clear < minClear) minClear = clear;
+      const f = overlapFrac(c, o);
+      if (!f) return;
+      if (o.kind === 'pitcher') terms.pitcherOverlap += f / pCs.length;
+      else if (o.kind === 'leaf') {
+        if (o.u < 0.2) return;
+        terms.occluded += (f * (o.depth > c.depth ? 1 : 0.3)) / pCs.length;
+      } else if (o.kind === 'stem') terms.tangle += (f * (o.depth > c.depth ? 0.9 : 0.3)) / pCs.length;
+      else terms.tangle += (f * 0.15) / pCs.length;
+    });
+    groundAndPot(ctx, c, terms, 1);
+  }
+  // the new leaf itself should not hide its own pitcher
+  const own = leafCircles(leaf);
+  for (const c of pCs) {
+    for (const o of own) {
+      if (o.u < 0.3) continue;
+      const f = overlapFrac(c, o);
+      if (f) terms.occluded += (f * 0.7) / pCs.length;
+      const clear = Math.hypot(c.x - o.x, c.y - o.y) - c.r - o.r;
+      if (clear < minClear) minClear = clear;
+    }
+  }
+  for (const c of tCs) {
+    index.query(c.x, c.y, c.r, (o) => {
+      const f = overlapFrac(c, o);
+      if (!f) return;
+      if (o.kind === 'pitcher') terms.covering += (f * 0.35) / 3;
+      else if (o.kind === 'stem') terms.tangle += f * 0.2;
+      else if (o.kind === 'tendril') terms.tangle += f * 0.15;
+    });
+  }
+  terms.tendril = Math.abs(ratio - 1) * 0.8 + Math.max(0, ratio - 1.25) * 2;
+  terms.space = clamp(Math.max(0, minClear) / reach);
+}
+
+function total(terms: ScoreTerms, s: SolverConfig): number {
+  return (
+    -16 * s.pitcherOverlapPenalty * terms.pitcherOverlap -
+    6 * s.visibilityPriority * terms.occluded -
+    8 * s.visibilityPriority * terms.covering -
+    4 * s.leafOverlapPenalty * terms.leafOverlap -
+    1.6 * terms.tangle -
+    7 * terms.ground -
+    3 * terms.pot -
+    1.2 * terms.tendril -
+    1.4 * s.curvaturePenalty * terms.curvature -
+    1.3 * s.crowdingPenalty * terms.crowding -
+    0.9 * terms.genome -
+    1.6 * s.directionPreference * terms.direction +
+    1.3 * s.visibilityPriority * terms.space +
+    0.5 * terms.balance
+  );
+}
+
+const isValid = (t: ScoreTerms, s: SolverConfig): boolean =>
+  t.pitcherOverlap <= s.pitcherOverlapTolerance && t.ground < 0.25 && t.covering < 0.45 && t.occluded < 0.6;
+
+/* ------------------------------------------------------------------ solve */
+
+interface Scored {
+  index: number;
+  built: Built;
+  stem: Circle[];
+  leafCs: Circle[];
+  baseTerms: ScoreTerms;
+  tendril: Tendril | null;
+  pitcher: Pitcher | null;
+  tCs: Circle[];
+  pCs: Circle[];
+  terms: ScoreTerms;
+  score: number;
+  valid: boolean;
+}
+
+export function solveExtension(plant: Plant, vine: Vine, solver: SolverConfig): Arrangement {
+  const t0 = now();
+  const g = plant.genome;
+  const index = getIndex(plant);
+  const nodeIndex = vine.nodeIds.length;
+  const ontogeny = vine.ontogenyOffset + nodeIndex;
+  const nodeId = `${vine.id}.n${nodeIndex}`;
+  const tip = vineTip(plant, vine);
+  const wander = vine.wander * 0.72 + rngFor(plant.seed, nodeId, 'wander').spread() * g.stemCurvature * 1.05;
+  const wantsPitcher = ontogeny >= 2 && rngFor(plant.seed, nodeId, 'pitcher?').chance(ontogeny < g.juvenileNodes + 2 ? Math.max(g.pitcherChance, 0.85) : g.pitcherChance);
+  let cx = 0;
+  let cn = 0;
+  for (const c of index.all) {
+    if (c.kind === 'leaf') {
+      cx += c.x;
+      cn++;
+    }
+  }
+  const ctx: Ctx = {
+    plant,
+    vine,
+    solver,
+    index,
+    eventIndex: plant.eventCounter,
+    nodeIndex,
+    ontogeny,
+    nodeId,
+    tip,
+    target: targetHeading(plant, vine, tip.pos, ontogeny),
+    wander,
+    wantsPitcher,
+    identity: wantsPitcher ? pitcherIdentity(plant, `${nodeId}.pitcher`, ontogeny) : null,
+    centroidX: cn ? cx / cn : 0,
+  };
+  const radius = stemRadius(plant, vine, plant.clock - 20, plant.clock);
+  const count = Math.max(1, Math.round(solver.candidateCount));
+  const scored: Scored[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const r = rngFor(plant.seed, 'candidate', ctx.eventIndex, i);
+    const built = buildNodeAndLeaf(ctx, r, i === 0);
+    const stem = stemCircles(built.seg, radius, vine.id, vine.depth);
+    const leafCs = leafCircles(built.leaf);
+    const baseTerms = zeroTerms();
+    scoreBase(ctx, built, stem, leafCs, baseTerms);
+    const item: Scored = { index: i, built, stem, leafCs, baseTerms, tendril: null, pitcher: null, tCs: [], pCs: [], terms: baseTerms, score: 0, valid: true };
+    if (wantsPitcher) {
+      const tp = buildTendrilAndPitcher(ctx, built.leaf, r, { sizeMul: 1, front: false, lengthMul: 1 });
+      item.tendril = tp.tendril;
+      item.pitcher = tp.pitcher;
+      item.tCs = tendrilCircles(tp.tendril, built.leaf, tp.pitcher);
+      item.pCs = pitcherCircles(tp.pitcher);
+      item.terms = { ...baseTerms };
+      scorePitcherPart(ctx, built.leaf, tp.tendril, tp.pitcher, item.tCs, item.pCs, tp.lengthRatio, item.terms);
+    }
+    item.score = total(item.terms, solver) + r.spread() * 0.12;
+    item.valid = isValid(item.terms, solver);
+    scored.push(item);
+  }
+
+  let outcome: SolveDebug['outcome'] = wantsPitcher ? 'placed' : 'none';
+  let best: Scored | null = null;
+  for (const s of scored) if (s.valid && (!best || s.score > best.score)) best = s;
+
+  if (!best && wantsPitcher) {
+    // Adjustment pass: keep the best node+leaf arrangements, retry the pitcher
+    // smaller, nearer the viewer and with other tendrils.
+    const byBase = scored
+      .map((s) => ({ s, base: total(s.baseTerms, solver) }))
+      .filter((x) => x.s.baseTerms.covering < 0.45 && x.s.baseTerms.ground < 0.25)
+      .sort((a, b) => b.base - a.base)
+      .slice(0, 6);
+    let bestAdj: Scored | null = null;
+    byBase.forEach(({ s }, k) => {
+      for (let j = 0; j < 10; j++) {
+        const r = rngFor(plant.seed, 'adjust', ctx.eventIndex, k, j);
+        const tweak: PitcherTweak = { sizeMul: j < 4 ? 0.85 : 0.72, front: j % 2 === 1, lengthMul: [0.75, 1, 1.3][j % 3] };
+        const tp = buildTendrilAndPitcher(ctx, s.built.leaf, r, tweak);
+        const tCs = tendrilCircles(tp.tendril, s.built.leaf, tp.pitcher);
+        const pCs = pitcherCircles(tp.pitcher);
+        const terms = { ...s.baseTerms };
+        scorePitcherPart(ctx, s.built.leaf, tp.tendril, tp.pitcher, tCs, pCs, tp.lengthRatio, terms);
+        if (!isValid(terms, solver)) continue;
+        const score = total(terms, solver) - 0.6;
+        if (!bestAdj || score > bestAdj.score) {
+          bestAdj = { ...s, tendril: tp.tendril, pitcher: tp.pitcher, tCs, pCs, terms, score, valid: true };
+        }
+      }
+    });
+    if (bestAdj) {
+      best = bestAdj;
+      outcome = 'adjusted';
+    }
+  }
+
+  if (!best) {
+    // Defer the pitcher: choose the best node + leaf on its own merits.
+    let top: Scored | null = null;
+    let topScore = -Infinity;
+    for (const s of scored) {
+      const base = total(s.baseTerms, solver);
+      if (base > topScore) {
+        topScore = base;
+        top = s;
+      }
+    }
+    best = { ...top!, tendril: null, pitcher: null, tCs: [], pCs: [], terms: top!.baseTerms, score: topScore, valid: true };
+    outcome = wantsPitcher ? 'deferred' : 'none';
+  }
+
+  const leaf = best.built.leaf;
+  let tendril = best.tendril;
+  let tCs = best.tCs;
+  if (!tendril && ontogeny >= 1) {
+    tendril = buildBareTendril(ctx, leaf);
+    tCs = tendrilCircles(tendril, leaf, null);
+  }
+  leaf.tendrilId = tendril ? tendril.id : null;
+
+  const debug: SolveDebug = {
+    eventIndex: ctx.eventIndex,
+    vineId: vine.id,
+    from: tip.pos,
+    chosen: best.index,
+    outcome,
+    ms: 0,
+    candidates: scored.map((s) => ({
+      index: s.index,
+      score: s.score,
+      valid: s.valid,
+      chosen: s.index === best!.index,
+      terms: s.terms,
+      nodePos: s.built.node.pos,
+      leafMid: s.leafCs.map((c) => ({ x: c.x, y: c.y })),
+      pitcherCircles: s.pCs.map((c) => ({ x: c.x, y: c.y, r: c.r })),
+    })),
+  };
+  debug.ms = now() - t0;
+  return {
+    node: best.built.node,
+    leaf,
+    tendril,
+    pitcher: best.pitcher,
+    circles: best.stem.concat(best.leafCs, tCs, best.pCs),
+    score: best.score,
+    wander,
+    debug,
+  };
+}

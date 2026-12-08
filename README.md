@@ -1,0 +1,76 @@
+# Nepenthes Lab
+
+A standalone laboratory for the procedural plant engine behind a virtual-pet game about raising tropical pitcher plants (*Nepenthes*). This is **not the game** — it exists to develop, visualise and stress-test the growth and rendering algorithms.
+
+![Lab](docs/lab.png)
+![Gallery](docs/gallery.png)
+
+```bash
+npm install
+npm run dev        # development server
+npm test           # engine tests (headless, no browser)
+npm run build      # type-check + production build into dist/
+```
+
+## What it does
+
+- **Persistent plant graph.** A plant is JSON: vines → growth nodes → leaf → tendril → pitcher, each with a permanent id (`v0.n7.pitcher`), stored geometry, depth and developmental state.
+- **Additive growth.** A growth event appends organs with their final geometry. Nothing already placed is moved, resized or re-rolled (covered by a test).
+- **Seeded and reproducible.** Every organ draws from its own id-keyed random stream; the same seed and event sequence gives identical geometry. `Math.random` is only used by the "randomise seed" buttons.
+- **Candidate-based spatial solver.** Each new node proposes N arrangements (default 48), scores them against the existing plant through a spatial hash of collision circles, and keeps the best valid one. If a pitcher cannot be placed cleanly it is retried smaller / nearer / on a different tendril, then deferred.
+- **Anchor-based artwork.** Asset definitions hold anchors in normalised asset space; one transform per organ maps them to the world. Leaf tip → tendril → pitcher attachment are derived top-down every frame, so they cannot separate during growth or sway.
+- **Botany.** Compact juvenile rosette that elongates into a climbing stem; spiral or alternate phyllotaxis; lower pitchers (winged, facing their tendril) and upper pitchers (attached at the back, often on a coiled tendril); five pitcher families; lateral branches from leaf axils and basal shoots; five growth habits and an optional trellis.
+- **Development.** Leaves emerge, unfurl and expand; pitchers go tendril → bud → inflation → closed → lid opening → mature (→ optional senescence). All of it is a pure function of the plant's clock.
+- **2.5D.** Every organ has a depth that drives draw order, scale, tint, foreshortening and cast shadows.
+- **Lab UI.** Seed and growth controls, genome sliders, solver weights, ten debug overlays, inspector, per-pitcher customisation with themes, gallery mode, statistics, save/load, JSON/SVG/PNG export.
+
+## Layout
+
+```
+src/engine/          no React, no DOM — usable headlessly
+  types.ts           Plant, Genome, Vine, GrowthNode, Leaf, Tendril, Pitcher, AssetDefinition, versions
+  rng.ts             seeded streams keyed by organ id
+  genome.ts          genome from seed; slider metadata
+  geometry.ts        vectors, Béziers, matrices, path builders
+  leafShape.ts       leaf templates; normalised (u, v) → local frame (the leaf's "asset transform")
+  pitcherShape.ts    pitcher families, unit-space geometry, developmental pose
+  assets.ts          asset registry, anchors, anchor → world
+  pose.ts            current pose of a leaf → tendril → pitcher chain; stem geometry
+  spatial.ts         collision circles, hash grid, bounds, collision counts
+  solver.ts          candidate generation, scoring, adjustment and deferral
+  growth.ts          events (extend / branch / basal / develop), clock, statistics
+  themes.ts          pitcher colour themes
+  persistence.ts     versioned save file, localStorage
+src/render/          SVG renderer (consumes plant state, decides nothing biological)
+  leafArt.ts, pitcherArt.ts   renderer-agnostic layer geometry and palettes
+  views.tsx          Leaf, Tendril, Pitcher, Vine, Pot components
+  PlantScene.tsx     depth sorting, camera, imperative sway loop, SVG export
+  DebugOverlay.tsx   developer visualisations
+  animation.ts       ambient sway functions
+src/ui/              control panel, inspector, gallery
+tests/               determinism, stability, attachment, round-trip, scale
+```
+
+A PixiJS renderer would replace `src/render/views.tsx` and `PlantScene.tsx`; `leafArt.ts` and `pitcherArt.ts` already produce plain geometry and colours.
+
+### Conventions
+
+World units with **y pointing down** (gravity is +y); the origin is the soil surface at the centre of the pot. Angles are radians. Depth runs from −1 (background) to +1 (nearest). Time is measured in plastochrons: one unit is the interval between nodes. Real-time growth would call `advanceTime(plant, elapsed, solver, true)` with wall-clock time converted to plastochrons.
+
+### Replacing the procedural art
+
+Register an `AssetDefinition` with the same id (for example `pitcher:bulbous:lower`) whose `source` is `{ kind: 'image', href }`, with `bbox` and anchors measured on the drawing. `PitcherView` already draws image-sourced assets through the same transform.
+
+## Known limitations
+
+- **Image assets are untested with real artwork**, and only pitchers have the image path. Leaves bend, so a raster or hand-drawn leaf needs a mesh warp (or a set of pre-bent variants); that is not built. Per-pitcher recolouring of image assets (customisation masks) is declared in the asset type but not implemented.
+- **Collision geometry is circles**, not exact silhouettes. It is good for composition scoring but approximate: in a 150-event stress plant (118 pitchers) 7 pitcher pairs still overlap noticeably and 11 pitchers sit partly behind nearer leaves; 21 pitchers were deferred.
+- **No camera parallax.** Depth affects order, scale, tint and shadows only.
+- **Stems do not sway.** Ambient motion covers leaves, tendrils and pitchers; "slow vine movement" is not implemented.
+- **Tendrils do not coil around supports.** Upper-pitcher tendrils can carry a free loop; nothing wraps the trellis, which acts only as a growth attractor.
+- **Debug overlays are drawn at rest pose**, so with animation on they do not follow the sway.
+- **Performance is paint-bound.** Growth is fast (about 7 ms per event at 48 candidates). With 116 pitchers the page measured 60 fps idle and about 30 fps with sway or automatic growth running — in headless Chromium with software rendering; a GPU-backed browser has not been measured. Sway is skipped for off-screen organs and when it would be under about half a pixel.
+- **Solver settings are not part of the plant's event log.** Reproducing a plant needs the same seed, genome edits, event sequence *and* solver settings; the save file stores the settings current at save time, not their history.
+- **Genome slider edits are not logged as events**, so a plant grown with mid-life genome changes can be saved and loaded exactly, but not regrown from its seed alone.
+- **Format migration** has a version check and a hook, but only version 1 exists.
+- **Senescence** only browns pitchers; they do not wither or drop, and leaves never age.

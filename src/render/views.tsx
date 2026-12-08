@@ -1,0 +1,283 @@
+import { memo } from 'react';
+import { getAsset } from '../engine/assets';
+import { darken, depthTint, lighten, mix } from '../engine/color';
+import { add, cubic, f1, f2, fromAngle, matToSvg, polyPath, ribbonOutline, ribbonPath, rotate, smoothstep } from '../engine/geometry';
+
+import { chainPose, stemRadius, vineSegments } from '../engine/pose';
+import type { ChainPose } from '../engine/pose';
+import type { Leaf, Pitcher, PitcherAppearance, Plant, Vec, Vine } from '../engine/types';
+import { buildLeafArt, leafColors } from './leafArt';
+import { lidArt, pitcherPalette, pitcherStaticArt } from './pitcherArt';
+
+/**
+ * SVG views. They only draw: every position comes from engine/pose and the
+ * art builders. A `clockKey` of SETTLED means "fully developed", which lets
+ * React skip mature organs entirely while time advances.
+ */
+
+export const SETTLED = -1;
+const FAR = 1e9;
+export const ACCENT = '#d2691e';
+const SHADOW = '#2c3322';
+
+export const leafTransform = (base: Vec, rot: number): string =>
+  `translate(${f2(base.x)} ${f2(base.y)}) rotate(${f2((rot * 180) / Math.PI)})`;
+
+export const tendrilPath = (c: ChainPose): string => (c.tendrilPts && c.tendrilWidths ? ribbonPath(c.tendrilPts, c.tendrilWidths, f2) : '');
+
+export const domId = (uid: string, id: string): string => `${uid}-${id.replace(/\./g, '_')}`;
+
+/* ------------------------------------------------------------------- leaf */
+
+interface LeafProps {
+  plant: Plant;
+  leaf: Leaf;
+  clockKey: number;
+  selected: boolean;
+}
+
+export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected }: LeafProps) {
+  const clock = clockKey === SETTLED ? FAR : clockKey;
+  const c = chainPose(plant, leaf, clock);
+  const colors = leafColors(plant.genome, leaf, clock - leaf.bornAt);
+  const art = buildLeafArt(c.leafGeom, leaf, colors, c.tendrilWidths ? c.tendrilWidths[0] : 0.3);
+  const off = rotate({ x: 2.2 + leaf.depth, y: 3.4 + leaf.depth * 1.5 }, -c.leafRot);
+  const sw = 0.45 + 0.1 * leaf.depth;
+  return (
+    <g data-oid={leaf.id} data-kind="leaf" data-anim={`leaf:${leaf.id}`} transform={leafTransform(leaf.base, c.leafRot)}>
+      {leaf.depth > -0.5 && <path d={art.outline} fill={SHADOW} opacity={0.1} transform={`translate(${f1(off.x)} ${f1(off.y)})`} />}
+      <path d={art.far} fill={colors.far} />
+      <path d={art.near} fill={colors.near} />
+      {art.sheen && <path d={art.sheen} fill="none" stroke={colors.sheen} strokeOpacity={0.13} strokeWidth={f1(art.sheenWidth)} strokeLinecap="round" />}
+      <path d={art.veins} fill="none" stroke={colors.vein} strokeOpacity={0.26} strokeWidth={0.4} />
+      <path d={art.sideVeins} fill="none" stroke={colors.sheen} strokeOpacity={0.2} strokeWidth={0.35} />
+      <path d={art.outline} fill="none" stroke={selected ? ACCENT : colors.stroke} strokeOpacity={selected ? 1 : 0.7} strokeWidth={selected ? 1.4 : sw} strokeLinejoin="round" />
+      <path d={art.midrib} fill={colors.midrib} />
+    </g>
+  );
+});
+
+/* ---------------------------------------------------------------- tendril */
+
+export const TendrilView = memo(function TendrilView({ plant, leaf, clockKey, selected }: LeafProps) {
+  const clock = clockKey === SETTLED ? FAR : clockKey;
+  const c = chainPose(plant, leaf, clock);
+  if (!c.tendril) return null;
+  const col = leafColors(plant.genome, leaf, clock - leaf.bornAt).midrib;
+  return (
+    <path
+      data-oid={c.tendril.id}
+      data-kind="tendril"
+      data-anim={`tendril:${leaf.id}`}
+      d={tendrilPath(c)}
+      fill={col}
+      stroke={selected ? ACCENT : darken(col, 0.3)}
+      strokeWidth={selected ? 1.2 : 0.3}
+      strokeLinejoin="round"
+    />
+  );
+});
+
+/* ---------------------------------------------------------------- pitcher */
+
+interface PitcherProps {
+  plant: Plant;
+  leaf: Leaf;
+  pitcher: Pitcher;
+  appearance: PitcherAppearance;
+  clockKey: number;
+  senescence: number;
+  selected: boolean;
+  uid: string;
+}
+
+export const PitcherView = memo(function PitcherView({ plant, leaf, pitcher, appearance, clockKey, senescence, selected, uid }: PitcherProps) {
+  const clock = clockKey === SETTLED ? FAR : clockKey;
+  const c = chainPose(plant, leaf, clock);
+  if (!c.matrix || !c.dev) return null;
+  const transform = matToSvg(c.matrix);
+  const common = { 'data-oid': pitcher.id, 'data-kind': 'pitcher', 'data-anim': `pitcher:${leaf.id}`, transform };
+
+  // Hand-drawn replacement path: an image asset is placed by its bounding box and anchors.
+  const asset = getAsset(pitcher.assetId);
+  if (asset && asset.source.kind === 'image') {
+    const b = asset.bbox;
+    return (
+      <g {...common}>
+        <image href={asset.source.href} x={b.x} y={b.y} width={b.w} height={b.h} preserveAspectRatio="none" />
+      </g>
+    );
+  }
+
+  const art = pitcherStaticArt(pitcher, plant.seed);
+  const pal = pitcherPalette(appearance, plant.genome.tendrilColor, c.dev.youth, senescence, pitcher.depth);
+  const lid = lidArt(pitcher, c.dev.lid);
+  const gid = domId(uid, pitcher.id);
+  const lightSide = pitcher.facing; // keep the light coming from the upper left after mirroring
+  const hi = lightSide > 0 ? 0 : 1;
+  const flushed = appearance.pattern === 'flushed';
+  const patternOpacity = (0.55 + appearance.patternDensity * 0.35) * (1 - c.dev.youth * 0.6);
+  return (
+    <g {...common}>
+      <defs>
+        <linearGradient id={`${gid}-b`} gradientUnits="userSpaceOnUse" x1="0" y1={f2(art.bottom)} x2="0" y2={f2(art.top)}>
+          <stop offset="0" stopColor={pal.bodyLow} />
+          <stop offset="0.3" stopColor={pal.body} />
+          <stop offset="0.75" stopColor={pal.body} />
+          <stop offset="1" stopColor={pal.bodyHigh} />
+        </linearGradient>
+        {flushed && (
+          <linearGradient id={`${gid}-f`} gradientUnits="userSpaceOnUse" x1="0" y1={f2(art.bottom)} x2="0" y2={f2(art.top)}>
+            <stop offset="0.3" stopColor={pal.secondary} stopOpacity="0" />
+            <stop offset="1" stopColor={pal.secondary} stopOpacity={f2(0.45 + appearance.patternDensity * 0.5)} />
+          </linearGradient>
+        )}
+        <clipPath id={`${gid}-c`}>
+          <path d={art.outline} />
+        </clipPath>
+      </defs>
+      {pitcher.depth > -0.5 && <path d={art.outline} fill={SHADOW} opacity={0.13} transform={`translate(${f2(0.035 * lightSide)} 0.05)`} />}
+      {art.wings && <path d={art.wings} fill={pal.wing} stroke={pal.stroke} strokeWidth={0.004} strokeOpacity={0.6} />}
+      {art.fringe && <path d={art.fringe} fill="none" stroke={pal.stroke} strokeWidth={0.004} strokeOpacity={0.55} strokeLinecap="round" />}
+      <path d={art.outline} fill={`url(#${gid}-b)`} />
+      <g clipPath={`url(#${gid}-c)`}>
+        {flushed && <path d={art.outline} fill={`url(#${gid}-f)`} />}
+        {art.patternFill && <path d={art.patternFill} fill={pal.secondary} opacity={patternOpacity} />}
+        {art.patternStroke && (
+          <path d={art.patternStroke} fill="none" stroke={pal.secondary} strokeWidth={art.patternStrokeWidth} strokeLinecap="round" opacity={patternOpacity} />
+        )}
+        {art.ridges && <path d={art.ridges} fill="none" stroke="#1c1712" strokeOpacity={0.16} strokeWidth={0.007} />}
+        {/* form shading: neutral darks hugging the silhouette, so any colour keeps its volume */}
+        <path d={art.outline} fill="none" stroke="#1c1712" strokeOpacity={0.1} strokeWidth={0.16} strokeLinejoin="round" />
+        <path d={art.outline} fill="none" stroke="#1c1712" strokeOpacity={0.12} strokeWidth={0.075} strokeLinejoin="round" />
+        <path d={art.highlight[hi]} fill="none" stroke="#fffdf2" strokeOpacity={0.17} strokeWidth={0.06} strokeLinecap="round" />
+        <path d={art.highlightFine[hi]} fill="none" stroke="#fffdf2" strokeOpacity={0.22} strokeWidth={0.018} strokeLinecap="round" />
+      </g>
+      <path d={art.outline} fill="none" stroke={selected ? ACCENT : pal.stroke} strokeOpacity={selected ? 1 : 0.75} strokeWidth={selected ? 0.02 : 0.0085} strokeLinejoin="round" />
+      <path d={art.interior} fill={pal.interior} />
+      <path d={art.backWall} fill={pal.backWall} opacity={0.3} />
+      <path d={art.rim} fill={pal.rim} fillRule="evenodd" stroke={pal.rimDark} strokeWidth={0.005} strokeOpacity={0.8} />
+      <path d={art.ribs} fill="none" stroke={pal.rimDark} strokeOpacity={0.5} strokeWidth={0.0045} />
+      <path d={art.rimShine} fill="none" stroke="#fffdf2" strokeOpacity={0.32} strokeWidth={0.008} strokeLinecap="round" />
+      <path d={lid.spur} fill="none" stroke={pal.stroke} strokeWidth={0.008} strokeLinecap="round" />
+      <path d={lid.path} fill={pal.lid} stroke={darken(pal.lid, 0.45)} strokeWidth={0.0075} strokeOpacity={0.8} />
+      <path d={lid.keel} fill="none" stroke={darken(pal.lid, 0.4)} strokeOpacity={0.4} strokeWidth={0.006} />
+      <path d={lid.path} fill="#fffdf2" opacity={0.07 + 0.05 * c.dev.lid} />
+    </g>
+  );
+});
+
+/* ------------------------------------------------------------------- vine */
+
+interface VineProps {
+  plant: Plant;
+  vine: Vine;
+  nodeCount: number;
+  clock: number;
+  selected: boolean;
+}
+
+export const VineView = memo(function VineView({ plant, vine, clock, selected }: VineProps) {
+  const segs = vineSegments(plant, vine);
+  if (!segs.length) return null;
+  const g = plant.genome;
+  const green = depthTint(g.stemColor, vine.depth);
+  const woody = depthTint(mix(g.stemColor, '#6d5a41', 0.72), vine.depth);
+  const pts: Vec[] = [];
+  const widths: number[] = [];
+  const overlays: JSX.Element[] = [];
+  let marks = '';
+  const firstBorn = segs[0].node.bornAt;
+  let rPrev = stemRadius(plant, vine, firstBorn, clock) * (vine.kind === 'lateral' ? 0.9 : 1.12);
+  const STEPS = 7;
+  segs.forEach((seg, si) => {
+    const isLast = si === segs.length - 1;
+    const r = stemRadius(plant, vine, seg.node.bornAt, clock) * (isLast ? 0.8 : 1);
+    const segPts: Vec[] = [];
+    const segW: number[] = [];
+    for (let i = si === 0 ? 0 : 1; i <= STEPS; i++) {
+      const t = i / STEPS;
+      const p = cubic(seg.p0, seg.c1, seg.c2, seg.p3, t);
+      const w = rPrev + (r - rPrev) * t;
+      pts.push(p);
+      widths.push(w);
+    }
+    for (let i = 0; i <= STEPS; i++) {
+      const t = i / STEPS;
+      segPts.push(cubic(seg.p0, seg.c1, seg.c2, seg.p3, t));
+      segW.push((rPrev + (r - rPrev) * t) * 0.98);
+    }
+    const wood = smoothstep(7, 42, clock - seg.node.bornAt) * 0.8;
+    if (wood > 0.04) overlays.push(<path key={seg.node.id} d={ribbonPath(segPts, segW, f1)} fill={woody} opacity={f2(wood)} />);
+    // node: a slight collar where the leaf clasps the stem
+    const n = fromAngle(seg.node.heading + Math.PI / 2, r * 1.12);
+    marks += `M${f1(seg.p3.x - n.x)} ${f1(seg.p3.y - n.y)}L${f1(seg.p3.x + n.x)} ${f1(seg.p3.y + n.y)}`;
+    rPrev = r;
+  });
+  const last = segs[segs.length - 1].node;
+  const rTip = widths[widths.length - 1];
+  // the growing tip: a furled spear of the next leaf
+  const tipLen = 9 + rTip * 3.2;
+  const tipPts = [0, 0.35, 0.7, 1].map((t) => add(last.pos, fromAngle(last.heading + 0.12 * t, tipLen * t)));
+  const tipPath = ribbonPath(tipPts, [rTip, rTip * 0.95, rTip * 0.6, 0.15], f1);
+  const outline = ribbonOutline(pts, widths);
+  const highlight = polyPath(outline.slice(0, pts.length).map((p, i) => ({ x: pts[i].x + (p.x - pts[i].x) * 0.4, y: pts[i].y + (p.y - pts[i].y) * 0.4 })), false, f1);
+  const young = depthTint(mix(g.stemColor, g.leafYoungColor, 0.6), vine.depth);
+  return (
+    <g data-oid={vine.id} data-kind="vine">
+      <path d={polyPath(outline, true, f1)} fill={green} stroke={selected ? ACCENT : darken(green, 0.4)} strokeWidth={selected ? 1.4 : 0.5} strokeLinejoin="round" />
+      {overlays}
+      <path d={highlight} fill="none" stroke={lighten(green, 0.5)} strokeOpacity={0.28} strokeWidth={0.7} strokeLinecap="round" />
+      <path d={marks} fill="none" stroke={darken(green, 0.5)} strokeOpacity={0.35} strokeWidth={0.7} strokeLinecap="round" />
+      {vine.active && <path d={tipPath} fill={young} stroke={darken(young, 0.35)} strokeWidth={0.4} strokeLinejoin="round" />}
+    </g>
+  );
+});
+
+/* -------------------------------------------------------------------- pot */
+
+export const PotView = memo(function PotView({ plant, uid, top }: { plant: Plant; uid: string; top: number }) {
+  const s = plant.scene;
+  const w = s.potWidth;
+  const h = s.potHeight;
+  const half = w / 2;
+  const base = half * 0.74;
+  const rimH = 13;
+  const body = `M${-half + 4} ${rimH}L${-base} ${h - 5}Q${-base} ${h} ${-base + 6} ${h}L${base - 6} ${h}Q${base} ${h} ${base} ${h - 5}L${half - 4} ${rimH}Z`;
+  const stand = s.groundY > h + 1;
+  return (
+    <g data-kind="pot">
+      <defs>
+        <linearGradient id={`${uid}-pot`} x1="0" x2="1" y1="0" y2="0">
+          <stop offset="0" stopColor="#a8765a" />
+          <stop offset="0.35" stopColor="#bd8b6c" />
+          <stop offset="1" stopColor="#8f6048" />
+        </linearGradient>
+        <radialGradient id={`${uid}-gs`} cx="0.5" cy="0.5" r="0.5">
+          <stop offset="0" stopColor="#3a3326" stopOpacity="0.26" />
+          <stop offset="1" stopColor="#3a3326" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      {s.trellisX !== null && (
+        <g>
+          <line x1={s.trellisX + 5} y1={2} x2={s.trellisX + 5} y2={top - 60} stroke="#b4a078" strokeWidth={4.4} strokeLinecap="round" />
+          <line x1={s.trellisX + 4} y1={2} x2={s.trellisX + 4} y2={top - 60} stroke="#d3c39c" strokeWidth={1.2} strokeLinecap="round" opacity={0.8} />
+        </g>
+      )}
+      <ellipse cx={0} cy={s.groundY + 2} rx={stand ? w * 0.62 : w * 0.95} ry={stand ? 9 : 13} fill={`url(#${uid}-gs)`} />
+      {stand && (
+        <g>
+          <path d={`M${-base * 0.5} ${h}L${-base * 0.62} ${s.groundY}L${base * 0.62} ${s.groundY}L${base * 0.5} ${h}Z`} fill="#c9c1ae" stroke="#9c9482" strokeWidth={0.6} />
+          <rect x={-base * 1.25} y={h - 1} width={base * 2.5} height={7} rx={2} fill="#d6cfbd" stroke="#9c9482" strokeWidth={0.6} />
+          <rect x={-base * 0.9} y={s.groundY - 6} width={base * 1.8} height={7} rx={2} fill="#bfb7a3" stroke="#9c9482" strokeWidth={0.6} />
+        </g>
+      )}
+      <path d={body} fill={`url(#${uid}-pot)`} stroke="#6f4a38" strokeWidth={0.7} />
+      <path d={`M${-half + 9} ${rimH + 4}L${-base + 5} ${h - 8}`} stroke="#e4bfa2" strokeWidth={3} strokeOpacity={0.3} strokeLinecap="round" />
+      <rect x={-half} y={0} width={w} height={rimH} rx={3.5} fill={`url(#${uid}-pot)`} stroke="#6f4a38" strokeWidth={0.7} />
+      <rect x={-half + 2} y={1.5} width={w - 4} height={2.6} rx={1.3} fill="#e9c9ae" opacity={0.35} />
+      <path d={`M${-half + 5} 1.5Q0 -9 ${half - 5} 1.5Z`} fill="#4b4033" />
+      <path d={`M${-half + 14} 0Q${-half * 0.3} -7 ${half * 0.2} -3`} fill="none" stroke="#6f7f4d" strokeWidth={2.2} strokeOpacity={0.55} strokeLinecap="round" />
+    </g>
+  );
+});
