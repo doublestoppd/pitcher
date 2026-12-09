@@ -50,8 +50,8 @@ export interface SceneHandle {
 const WALL_BACK = 130;
 /** The back wall's layer is never painted larger than this many times its artwork (1600 by 1000); closer in, it is stretched. */
 const FAR_MAX_SCALE = 2.2;
-/** The room's size, as a scale of its artwork (1600 by 1000): of the plants tried, none full grown needed more on a phone or a desk screen. */
-const ROOM_SCALE = Math.pow(1.3, 5);
+/** The room's size, as a scale of its artwork (1600 by 1000): the smallest that held the full-grown plants tried on a phone. A larger one made the plant look lost in it. */
+const ROOM_SCALE = Math.pow(1.3, 4);
 
 interface Props {
   plant: Plant;
