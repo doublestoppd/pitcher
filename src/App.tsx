@@ -7,6 +7,7 @@ import { CARE, canFeed, careStatus, feed, forgetPitchers, isDormant, mist, newCa
 import type { Care } from './engine/care';
 import { pitcherDecline } from './engine/pose';
 import { daylightAt, sunTimes } from './render/daylight';
+import type { SunTimes } from './render/daylight';
 import { CareLine, CareRow } from './ui/CareUi';
 import { chainPose } from './engine/pose';
 import { randomSeed } from './engine/rng';
@@ -173,6 +174,31 @@ export function App() {
   const away = useRef<{ days: number; pitchers: number } | null>(null);
   const [catching, setCatching] = useState(false);
 
+  /* ------------------------------------------- the time of day under Grow */
+  /** While Grow fast-forwards, the time of day runs with it: the hours the shown time is ahead of the real one (0..24). */
+  const simHours = useRef(0);
+  const [hourShift, setHourShift] = useState(0);
+  const sunRef = useRef<SunTimes | null>(null);
+  const skyKey = useRef('');
+  const skyAt = useRef(0);
+  /**
+   * Show the fast-forwarded hour, but only when the sky or the lamp would look different (through the day and the
+   * night nothing is redrawn), and no more than about twelve times a second: at 16× a whole day passes in under a
+   * second, and redrawing the room on every frame of it would take the frames the growth needs.
+   */
+  const showSimHour = useCallback(() => {
+    const sn = sunRef.current;
+    if (!sn) return;
+    const d = daylightAt(sn.hour + simHours.current, sn.sunrise, sn.sunset);
+    const key = `${Math.round(d.light * 16)},${Math.round(d.warm * 8)},${d.day}`;
+    if (key === skyKey.current) return;
+    const now = performance.now();
+    if (now - skyAt.current < 80) return;
+    skyAt.current = now;
+    skyKey.current = key;
+    setHourShift(simHours.current);
+  }, []);
+
   const touch = useCallback(() => {
     setVersion((v) => v + 1);
     setClock(plantRef.current.clock);
@@ -303,6 +329,9 @@ export function App() {
     const tick = (ms: number): void => {
       const full = Math.min(0.1, (ms - last) / 1000) * speed;
       last = ms;
+      // the day goes by at the same pace: the sky through the windows and the lamp follow it
+      simHours.current = (simHours.current + (full / PLASTOCHRONS_PER_DAY) * 24) % 24;
+      showSimHour();
       // with care on, the same stretch of game time passes for the plant's needs, and its condition sets how much it grows
       const dt = careOnRef.current ? stepCare(careRef.current, full / PLASTOCHRONS_PER_DAY) : full;
       if (careOnRef.current && dt === 0 && !restTold.current) {
@@ -334,6 +363,27 @@ export function App() {
       setClock(plantRef.current.clock);
     };
   }, [auto, speed]);
+
+  // when Grow stops, the day runs on quickly to the real time of day instead of jumping to it
+  useEffect(() => {
+    if (auto || simHours.current === 0) return;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (ms: number): void => {
+      simHours.current += Math.min(0.1, (ms - last) / 1000) * 10;
+      last = ms;
+      if (simHours.current >= 24) {
+        simHours.current = 0;
+        skyKey.current = '';
+        setHourShift(0);
+        return;
+      }
+      showSimHour();
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [auto, showSimHour]);
 
   /* ------------------------------------------------ real time and saving */
   const restTold = useRef(false);
@@ -457,7 +507,8 @@ export function App() {
     return () => window.clearInterval(id);
   }, []);
   const sun = useMemo(() => sunTimes(new Date(minute * 60000)), [minute]);
-  const hour = look.hour >= 0 ? look.hour : sun.hour;
+  sunRef.current = sun;
+  const hour = look.hour >= 0 ? look.hour : sun.hour + hourShift;
   const day = useMemo(() => {
     const d = daylightAt(hour, sun.sunrise, sun.sunset);
     return { light: Math.round(d.light * 40) / 40, warm: Math.round(d.warm * 20) / 20, lampOn: d.day };

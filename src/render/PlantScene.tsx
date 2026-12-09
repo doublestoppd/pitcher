@@ -897,78 +897,84 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     return o;
   }, [plant, version]); // eslint-disable-line react-hooks/exhaustive-deps
   const rankOf = (kind: Parameters<typeof pieceKey>[0], id: string): number => order.rank.get(pieceKey(kind, id)) ?? -1;
-  const items: Array<{ z: number; el?: JSX.Element; stem?: { vid: string; si: number } }> = [];
-  // the finest marks are only drawn once they are big enough on screen to be seen
-  const fineVines = view.all || Math.pow(2, view.bucket / 3) * look.detail >= 0.9;
-  for (const vid of plant.vineOrder) {
-    const vine = plant.vines[vid];
-    if (vine.bornAt > clock) continue;
-    for (let si = 0; si < vine.nodeIds.length; si++) {
-      if (plant.nodes[vine.nodeIds[si]].bornAt > clock) break;
-      items.push({ z: rankOf('stem', vine.nodeIds[si]), stem: { vid, si } });
-    }
-  }
-  for (const f of Object.values(plant.flowers)) {
-    if (f.bornAt > clock) continue;
-    items.push({ z: rankOf('flower', f.id), el: <FlowerView key={f.id} look={look} plant={plant} flower={f} clockKey={Math.round(clock * 8) / 8} /> });
-  }
-  const lodK = Math.pow(2, view.bucket / 3) * look.detail;
-  const region = view.all ? null : view.region;
-  let culled = 0;
-  for (const leaf of Object.values(plant.leaves)) {
-    if (leaf.bornAt > clock) continue;
-    if (region) {
-      const b = chainBox(plant, leaf);
-      if (b.x1 < region.x0 || b.x0 > region.x1 || b.y1 < region.y0 || b.y0 > region.y1) {
-        culled++;
-        continue;
+  // The list of organs is rebuilt only when something it depends on has changed. A redraw for any other reason
+  // (the sky through the windows, the room, the space the controls leave) hands React the same elements back,
+  // and React then has nothing to compare.
+  const { drawn, culled } = useMemo(() => {
+    const items: Array<{ z: number; el?: JSX.Element; stem?: { vid: string; si: number } }> = [];
+    // the finest marks are only drawn once they are big enough on screen to be seen
+    const fineVines = view.all || Math.pow(2, view.bucket / 3) * look.detail >= 0.9;
+    for (const vid of plant.vineOrder) {
+      const vine = plant.vines[vid];
+      if (vine.bornAt > clock) continue;
+      for (let si = 0; si < vine.nodeIds.length; si++) {
+        if (plant.nodes[vine.nodeIds[si]].bornAt > clock) break;
+        items.push({ z: rankOf('stem', vine.nodeIds[si]), stem: { vid, si } });
       }
     }
-    const leafLod = view.all ? 0 : lodFor(leaf.length * leaf.lengthFactor * lodK, 34, 12);
-    const lt = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
-    const lp = lt?.pitcherId ? plant.pitchers[lt.pitcherId] : null;
-    const leafGone = leafDecline(plant, leaf, clock);
-    if (leafGone >= 1) continue; // dropped, waiting to be shed
-    const pitcherGone = lp ? pitcherDecline(plant, lp, clock) : 0;
-    // growing organs follow the exact clock, dying ones a coarser one, everything else is settled and never re-rendered
-    const key = clock - leaf.bornAt <= SETTLE_AGE ? clock : leafGone > 0 || pitcherGone > 0 ? Math.round(clock * 8) / 8 : SETTLED;
-    // A leaf is full size long before its pitcher is: from then until the pitcher has opened it changes only in
-    // colour and in the thickness of the stem it clasps, slowly, and a coarser clock redraws it eight times less often.
-    const leafKey = key === clock && clock - leaf.bornAt > LEAF_DURATION + 0.2 ? Math.round(clock * 8) / 8 : key;
-    items.push({ z: rankOf('leaf', leaf.id), el: <LeafView key={leaf.id} fine={view.all || leaf.length * leaf.lengthFactor * lodK >= 90} wear={Math.min(3, Math.floor(Math.max(0, clock - leaf.bornAt) / 26))} shadeId={`${uid}-ls`} look={look} lod={leafLod} plant={plant} leaf={leaf} clockKey={leafKey} selected={selectedId === leaf.id} /> });
-    const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
-    if (!t || t.bornAt > clock) continue;
-    items.push({ z: rankOf('tendril', t.id), el: <TendrilView key={t.grip ? `${t.id}@${Math.round(t.grip.x)},${Math.round(t.grip.y)}` : t.id} look={look} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === t.id} /> });
-    const p = t.pitcherId ? plant.pitchers[t.pitcherId] : null;
-    if (!p || pitcherGone >= 1) continue;
-    items.push({
-      z: rankOf('pitcher', p.id),
-      el: <PitcherView key={p.id} look={look} lod={view.all ? 0 : lodFor(p.size * lodK, 30, 10)} plant={plant} leaf={leaf} pitcher={p} appearance={p.appearance} clockKey={key} selected={selectedId === p.id} uid={uid} />,
-    });
-  }
-  items.sort((a, b) => a.z - b.z);
-  // internodes of one vine that are neighbours in the order are painted as one run
-  const drawn: JSX.Element[] = [];
-  for (let i = 0; i < items.length; i++) {
-    const it = items[i];
-    if (!it.stem) {
-      drawn.push(it.el!);
-      continue;
+    for (const f of Object.values(plant.flowers)) {
+      if (f.bornAt > clock) continue;
+      items.push({ z: rankOf('flower', f.id), el: <FlowerView key={f.id} look={look} plant={plant} flower={f} clockKey={Math.round(clock * 8) / 8} /> });
     }
-    const { vid, si } = it.stem;
-    let to = si + 1;
-    while (i + 1 < items.length && items[i + 1].stem?.vid === vid && items[i + 1].stem?.si === to) {
-      to++;
-      i++;
+    const lodK = Math.pow(2, view.bucket / 3) * look.detail;
+    const region = view.all ? null : view.region;
+    let culled = 0;
+    for (const leaf of Object.values(plant.leaves)) {
+      if (leaf.bornAt > clock) continue;
+      if (region) {
+        const b = chainBox(plant, leaf);
+        if (b.x1 < region.x0 || b.x0 > region.x1 || b.y1 < region.y0 || b.y0 > region.y1) {
+          culled++;
+          continue;
+        }
+      }
+      const leafLod = view.all ? 0 : lodFor(leaf.length * leaf.lengthFactor * lodK, 34, 12);
+      const lt = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
+      const lp = lt?.pitcherId ? plant.pitchers[lt.pitcherId] : null;
+      const leafGone = leafDecline(plant, leaf, clock);
+      if (leafGone >= 1) continue; // dropped, waiting to be shed
+      const pitcherGone = lp ? pitcherDecline(plant, lp, clock) : 0;
+      // growing organs follow the exact clock, dying ones a coarser one, everything else is settled and never re-rendered
+      const key = clock - leaf.bornAt <= SETTLE_AGE ? clock : leafGone > 0 || pitcherGone > 0 ? Math.round(clock * 8) / 8 : SETTLED;
+      // A leaf is full size long before its pitcher is: from then until the pitcher has opened it changes only in
+      // colour and in the thickness of the stem it clasps, slowly, and a coarser clock redraws it eight times less often.
+      const leafKey = key === clock && clock - leaf.bornAt > LEAF_DURATION + 0.2 ? Math.round(clock * 8) / 8 : key;
+      items.push({ z: rankOf('leaf', leaf.id), el: <LeafView key={leaf.id} fine={view.all || leaf.length * leaf.lengthFactor * lodK >= 90} wear={Math.min(3, Math.floor(Math.max(0, clock - leaf.bornAt) / 26))} shadeId={`${uid}-ls`} look={look} lod={leafLod} plant={plant} leaf={leaf} clockKey={leafKey} selected={selectedId === leaf.id} /> });
+      const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
+      if (!t || t.bornAt > clock) continue;
+      items.push({ z: rankOf('tendril', t.id), el: <TendrilView key={t.grip ? `${t.id}@${Math.round(t.grip.x)},${Math.round(t.grip.y)}` : t.id} look={look} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === t.id} /> });
+      const p = t.pitcherId ? plant.pitchers[t.pitcherId] : null;
+      if (!p || pitcherGone >= 1) continue;
+      items.push({
+        z: rankOf('pitcher', p.id),
+        el: <PitcherView key={p.id} look={look} lod={view.all ? 0 : lodFor(p.size * lodK, 30, 10)} plant={plant} leaf={leaf} pitcher={p} appearance={p.appearance} clockKey={key} selected={selectedId === p.id} uid={uid} />,
+      });
     }
-    const vine = plant.vines[vid];
-    // a vine with an elongating internode follows the exact clock; older ones only thicken slowly
-    const lastNode = vine.nodeIds.length ? plant.nodes[vine.nodeIds[vine.nodeIds.length - 1]] : null;
-    const growing = clock < plant.clock || (lastNode !== null && clock - lastNode.bornAt < STEM_DURATION + 0.2);
-    drawn.push(
-      <VineView key={`${vid}:${si}`} from={si} to={to} soilClip={`${uid}-soil`} fine={fineVines} look={look} plant={plant} vine={vine} nodeCount={vine.nodeIds.length} clock={growing ? clock : Math.round(clock * 8) / 8} selected={selectedId === vine.id} />,
-    );
-  }
+    items.sort((a, b) => a.z - b.z);
+    // internodes of one vine that are neighbours in the order are painted as one run
+    const drawn: JSX.Element[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (!it.stem) {
+        drawn.push(it.el!);
+        continue;
+      }
+      const { vid, si } = it.stem;
+      let to = si + 1;
+      while (i + 1 < items.length && items[i + 1].stem?.vid === vid && items[i + 1].stem?.si === to) {
+        to++;
+        i++;
+      }
+      const vine = plant.vines[vid];
+      // a vine with an elongating internode follows the exact clock; older ones only thicken slowly
+      const lastNode = vine.nodeIds.length ? plant.nodes[vine.nodeIds[vine.nodeIds.length - 1]] : null;
+      const growing = clock < plant.clock || (lastNode !== null && clock - lastNode.bornAt < STEM_DURATION + 0.2);
+      drawn.push(
+        <VineView key={`${vid}:${si}`} from={si} to={to} soilClip={`${uid}-soil`} fine={fineVines} look={look} plant={plant} vine={vine} nodeCount={vine.nodeIds.length} clock={growing ? clock : Math.round(clock * 8) / 8} selected={selectedId === vine.id} />,
+      );
+    }
+    return { drawn, culled };
+  }, [plant, version, clock, view, look, selectedId, order, uid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   let grid: JSX.Element | null = null;
   if (showGrid) {
