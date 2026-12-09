@@ -1110,7 +1110,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   const { drawn, culled } = useMemo(() => {
     const items: Array<{ z: number; el?: JSX.Element; stem?: { vid: string; si: number } }> = [];
     // the finest marks are only drawn once they are big enough on screen to be seen
-    const fineVines = view.all || Math.pow(2, view.bucket / 3) * organLook.detail >= 0.9;
+    const fineVines = true;
     for (const vid of plant.vineOrder) {
       const vine = plant.vines[vid];
       if (vine.bornAt > clock) continue;
@@ -1139,7 +1139,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       // (while a new level of detail is being brought in, this organ may still be on the one before)
       const zoom = Math.pow(2, (view.stage >= LOD_STAGES || nth % LOD_STAGES < view.stage ? view.bucket : view.prev) / 3);
       const lodK = zoom * organLook.detail;
-      const leafLod = view.all ? 0 : lodFor(leaf.length * leaf.lengthFactor * lodK, 34, 12);
+      const leafLod = 0; // (nothing is simplified when it is small on screen: it showed when zooming out)
       const lt = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
       const lp = lt?.pitcherId ? plant.pitchers[lt.pitcherId] : null;
       const leafGone = leafDecline(plant, leaf, clock);
@@ -1159,7 +1159,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       // A leaf is full size long before its pitcher is: from then until the pitcher has opened it changes only in
       // colour and in the thickness of the stem it clasps, slowly, and a coarser clock redraws it eight times less often.
       const leafKey = key === clock && clock - leaf.bornAt > LEAF_DURATION + 0.2 ? Math.round(clock * 8) / 8 : key;
-      items.push({ z: rankOf('leaf', leaf.id), el: <LeafView key={leaf.id} fine={view.all || leaf.length * leaf.lengthFactor * lodK >= 90} wear={Math.min(3, Math.floor(Math.max(0, clock - leaf.bornAt) / 26))} shadeId={`${uid}-ls`} look={organLook} lod={leafLod} plant={plant} leaf={leaf} clockKey={leafKey} selected={selectedId === leaf.id} /> });
+      items.push({ z: rankOf('leaf', leaf.id), el: <LeafView key={leaf.id} fine wear={Math.min(3, Math.floor(Math.max(0, clock - leaf.bornAt) / 26))} shadeId={`${uid}-ls`} look={organLook} lod={leafLod} plant={plant} leaf={leaf} clockKey={leafKey} selected={selectedId === leaf.id} /> });
       const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
       if (!t || t.bornAt > clock) continue;
       items.push({ z: rankOf('tendril', t.id), el: <TendrilView key={t.grip ? `${t.id}@${Math.round(t.grip.x)},${Math.round(t.grip.y)}` : t.id} look={organLook} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === t.id} /> });
