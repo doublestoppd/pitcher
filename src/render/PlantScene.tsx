@@ -173,21 +173,11 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   const [view, setView] = useState<ViewState>({ bucket: 0, region: null, all: false });
   const viewRef = useRef(view);
   viewRef.current = view;
-  /** While the camera is being moved by hand: the time until which a change of detail level is held back. */
-  const gestureUntil = useRef(0);
-  const lodTimer = useRef(0);
-  useEffect(() => () => window.clearTimeout(lodTimer.current), []);
   /** Keep the zoom bucket and the drawn region in step with the camera (re-renders only when they change). */
   const syncView = (): void => {
     const c = cam.current;
     const v = viewRef.current;
-    // A new level of detail redraws every organ, which stalls a pinch for a moment: it waits until the fingers pause.
-    let bucket = Math.round(Math.log2(c.k) * 3);
-    if (bucket !== v.bucket && performance.now() < gestureUntil.current) {
-      bucket = v.bucket;
-      window.clearTimeout(lodTimer.current);
-      lodTimer.current = window.setTimeout(syncView, gestureUntil.current - performance.now() + 30);
-    }
+    const bucket = Math.round(Math.log2(c.k) * 3);
     let region = v.region;
     if (interactive) {
       const svg = svgRef.current;
@@ -516,7 +506,6 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     const zoomAt = (p: { x: number; y: number }, factor: number): void => {
       const c = cam.current;
       const k = Math.min(40, Math.max(0.05, minZoom.current, c.k * factor));
-      gestureUntil.current = performance.now() + 180;
       const f = k / c.k;
       cam.current = { k, x: p.x - (p.x - c.x) * f, y: p.y - (p.y - c.y) * f };
       applyCamera();
