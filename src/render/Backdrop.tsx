@@ -27,6 +27,27 @@ export const BACKDROP_STYLES: Array<[BackdropStyle, string]> = [
 
 const W = 1600;
 const H = 1000;
+/** Width of the back wall's artwork, and the height in it at which the wall meets the floor. */
+export const ROOM_W = W;
+export const ROOM_FLOOR = 842;
+
+/**
+ * The room, in world units. The back wall is the far backdrop's artwork scaled by `scale`,
+ * standing on the floor and centred on the pot. The camera is kept inside (see PlantScene).
+ */
+export interface Room {
+  scale: number;
+  x0: number;
+  x1: number;
+  /** Top of the back wall (the ceiling). */
+  y0: number;
+  floor: number;
+  /** How far the floor comes forward, as a y below the foot of the wall. */
+  y1: number;
+}
+export const roomAt = (scale: number, floor: number): Room => ({ scale, x0: (-W / 2) * scale, x1: (W / 2) * scale, y0: floor - ROOM_FLOOR * scale, floor, y1: floor + ROOM_FLOOR * scale });
+/** Indoor backdrops have side walls and a ceiling; the forest and the bare sheet of paper do not. */
+export const hasWalls = (look: Look): boolean => look.backdrop === 'conservatory' || look.backdrop === 'wallpaper' || look.backdrop === 'wall';
 
 /** Soft wash of light and a vignette, drawn over the far backdrop. */
 export function glowStyle(look: Look): { background: string; boxShadow: string } {
@@ -291,8 +312,9 @@ export const FarBackdrop = memo(
       <svg
         ref={ref}
         viewBox={`0 0 ${W} ${H}`}
-        preserveAspectRatio="xMidYMid slice"
-        style={{ position: 'absolute', left: '-6%', top: '-6%', width: '112%', height: '112%', pointerEvents: 'none', willChange: 'transform' }}
+        width={W}
+        height={H}
+        style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none', transformOrigin: '0 0' }}
       >
         <g transform={fromLeft ? undefined : `translate(${W} 0) scale(-1 1)`}>{art}</g>
       </svg>
@@ -302,14 +324,58 @@ export const FarBackdrop = memo(
 
 /* ----------------------------------------------------------------- tabletop */
 
+/**
+ * The rest of the room round the back wall: two side walls and a ceiling, coming toward the viewer
+ * in simple perspective. With the plain wall backdrop the back wall itself is drawn here too.
+ */
+function Walls({ uid, room, lit }: { uid: string; room: Room; lit: 'left' | 'right' }) {
+  const { x0, x1, y0, floor } = room;
+  const D = (x1 - x0) * 3; // how far the side walls are followed toward the viewer
+  const up = 0.42; // the ceiling's edge rises this much per unit sideways; the floor's edge falls by `down`
+  const down = 0.62;
+  const side = (x: number, dir: number, id: string): JSX.Element => (
+    <g>
+      <path d={`M${f1(x)} ${f1(y0)}L${f1(x + dir * D)} ${f1(y0 - D * up)}L${f1(x + dir * D)} ${f1(floor + D * down)}L${f1(x)} ${f1(floor)}Z`} fill={`url(#${uid}-${id})`} />
+      <path d={`M${f1(x)} ${f1(y0)}V${f1(floor)}`} stroke="#b3a789" strokeOpacity={0.7} strokeWidth={room.scale * 2.2} />
+      {/* skirting along the foot of the side wall */}
+      <path d={`M${f1(x)} ${f1(floor)}L${f1(x + dir * D)} ${f1(floor + D * down)}L${f1(x + dir * D)} ${f1(floor + D * down - 30 * room.scale * 4)}L${f1(x)} ${f1(floor - 10 * room.scale)}Z`} fill="#cdc2a6" opacity={0.55} />
+    </g>
+  );
+  const wallTone = (id: string, dir: number, shade: string): JSX.Element => (
+    <linearGradient id={`${uid}-${id}`} gradientUnits="userSpaceOnUse" x1={dir < 0 ? x0 : x1} x2={(dir < 0 ? x0 : x1) + dir * (x1 - x0) * 0.6} y1="0" y2="0">
+      <stop offset="0" stopColor={shade} />
+      <stop offset="1" stopColor={mix(shade, '#8f8468', 0.45)} />
+    </linearGradient>
+  );
+  return (
+    <g data-kind="walls">
+      <defs>
+        {wallTone('wl', -1, lit === 'left' ? '#e9e1cd' : '#d6ccb3')}
+        {wallTone('wr', 1, lit === 'left' ? '#d6ccb3' : '#e9e1cd')}
+        <linearGradient id={`${uid}-ceil`} gradientUnits="userSpaceOnUse" x1="0" x2="0" y1={y0} y2={y0 - (x1 - x0) * 0.5}>
+          <stop offset="0" stopColor="#efe9da" />
+          <stop offset="1" stopColor="#cfc6ae" />
+        </linearGradient>
+      </defs>
+      <path d={`M${f1(x0)} ${f1(y0)}H${f1(x1)}L${f1(x1 + D)} ${f1(y0 - D * up)}H${f1(x0 - D)}Z`} fill={`url(#${uid}-ceil)`} />
+      {side(x0, -1, 'wl')}
+      {side(x1, 1, 'wr')}
+      {/* cornice where the back wall meets the ceiling */}
+      <rect x={f1(x0)} y={f1(y0)} width={f1(x1 - x0)} height={f1(9 * room.scale)} fill="#e2d9c3" stroke="#b3a789" strokeOpacity={0.6} strokeWidth={room.scale * 1.2} />
+    </g>
+  );
+}
+
 interface WorldProps {
   uid: string;
   look: Look;
   groundY: number;
+  /** The room, when the backdrop has walls: side walls and a ceiling are drawn round the back wall. */
+  room?: Room | null;
 }
 
 /** The surface the pot stands on, in world space so it pans and zooms with the plant. */
-export const WorldBackdrop = memo(function WorldBackdrop({ uid, look, groundY }: WorldProps) {
+export const WorldBackdrop = memo(function WorldBackdrop({ uid, look, groundY, room = null }: WorldProps) {
   const ld = lightDir(look);
   // light pooling on the table, and the long soft shadow the plant throws across it
   const reach = Math.max(-1, Math.min(1, ld.x / Math.max(0.35, ld.y)));
@@ -336,11 +402,12 @@ export const WorldBackdrop = memo(function WorldBackdrop({ uid, look, groundY }:
         </radialGradient>
       </defs>
       {/* the wall darkens a little where it meets the table */}
-      <rect x={-30000} y={groundY - 60} width={60000} height={60} fill={`url(#${uid}-edge)`} />
+      <rect x={room ? room.x0 : -30000} y={groundY - 60} width={room ? room.x1 - room.x0 : 60000} height={60} fill={`url(#${uid}-edge)`} />
       <rect x={-30000} y={groundY} width={60000} height={30000} fill={`url(#${uid}-table)`} />
       <path d={`M-30000 ${groundY}H30000`} stroke="#fff7df" strokeOpacity={0.55} strokeWidth={1.2} />
       <ellipse cx={-reach * 240} cy={groundY + 120} rx={620} ry={130} fill={`url(#${uid}-pool)`} />
       <ellipse cx={reach * 150} cy={groundY + 26} rx={250 + Math.abs(reach) * 120} ry={34} fill={`url(#${uid}-cast)`} />
+      {room && <Walls uid={uid} room={room} lit={ld.x >= 0 ? 'left' : 'right'} />}
     </g>
   );
 });

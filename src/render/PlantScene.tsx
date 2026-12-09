@@ -10,7 +10,8 @@ import type { SolveDebug } from '../engine/solver';
 import { getIndex, plantBounds } from '../engine/spatial';
 import { STEM_DURATION } from '../engine/types';
 import type { Leaf, Plant, Vec } from '../engine/types';
-import { FarBackdrop, Vignette, WALL, WorldBackdrop, glowStyle } from './Backdrop';
+import { FarBackdrop, ROOM_FLOOR, ROOM_W, Vignette, WALL, WorldBackdrop, glowStyle, hasWalls, roomAt } from './Backdrop';
+import type { Room } from './Backdrop';
 import { LAMP_REACH, LampView, lampHeight } from './Lamp';
 import { AmbientAudio } from './ambientAudio';
 import { Life } from './life';
@@ -142,6 +143,10 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   const floorRef = useRef(plant.scene.groundY);
   const audio = useRef<AmbientAudio | null>(null);
   const cam = useRef<Camera>({ x: 0, y: 0, k: 1 });
+  /** The room the plant stands in (world units), and the plant it was sized for. */
+  const roomRef = useRef<Room>(roomAt(1, plant.scene.groundY));
+  const roomOf = useRef<{ plant: Plant | null; scale: number }>({ plant: null, scale: 0 });
+  const [room, setRoom] = useState<Room>(roomRef.current);
   const clockRef = useRef(clock);
   clockRef.current = clock;
   const plantRef = useRef(plant);
@@ -172,20 +177,42 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       setView(next);
     }
   };
+  /** The furthest out the camera may zoom: the view never takes in more than the room. */
+  const minZoom = useRef(0.05);
+  /** Keep the camera inside the room: no zooming out past its walls, no panning beyond them. */
+  const confine = (): void => {
+    const svg = svgRef.current;
+    const w = svg?.clientWidth || 800;
+    const h = svg?.clientHeight || 600;
+    const r = roomRef.current;
+    // a room with walls lets the eye go a little past its corners, to the side walls and the ceiling
+    const walled = hasWalls(lookRef.current);
+    const ex = walled ? (r.x1 - r.x0) * 0.1 : 0;
+    const ey = walled ? (r.floor - r.y0) * 0.1 : 0;
+    const x0 = r.x0 - ex;
+    const x1 = r.x1 + ex;
+    const y0 = r.y0 - ey;
+    const c = cam.current;
+    minZoom.current = Math.max(w / (x1 - x0), h / (r.y1 - y0));
+    const k = Math.max(c.k, minZoom.current);
+    if (k !== c.k) {
+      // zoom about the middle of the view
+      c.x = w / 2 - ((w / 2 - c.x) * k) / c.k;
+      c.y = h / 2 - ((h / 2 - c.y) * k) / c.k;
+      c.k = k;
+    }
+    c.x = Math.max(w - x1 * k, Math.min(-x0 * k, c.x));
+    c.y = Math.max(h - r.y1 * k, Math.min(-y0 * k, c.y));
+  };
   const applyCamera = (): void => {
+    confine();
     const c = cam.current;
     worldRef.current?.setAttribute('transform', `translate(${c.x.toFixed(2)} ${c.y.toFixed(2)}) scale(${c.k.toFixed(4)})`);
     const far = farRef.current;
     if (far) {
-      // the far backdrop follows the camera only a little: cheap parallax, and it never needs repainting
-      const svg = svgRef.current;
-      const w = svg?.clientWidth || 800;
-      const h = svg?.clientHeight || 600;
-      const lim = (v: number, m: number): number => Math.max(-m, Math.min(m, v));
-      const dx = lim((c.x - w / 2) * 0.035, w * 0.045);
-      const dy = lim((c.y - h * 0.72) * 0.035, h * 0.045);
-      const zoom = 1 + lim(Math.log2(Math.max(0.05, c.k)) * 0.03, 0.09);
-      far.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${zoom.toFixed(3)})`;
+      // the back wall is part of the room: it moves and scales with everything else (on a layer of its own, so the swaying plant does not repaint it)
+      const r = roomRef.current;
+      far.style.transform = `translate(${(c.x + r.x0 * c.k).toFixed(2)}px, ${(c.y + r.y0 * c.k).toFixed(2)}px) scale(${(c.k * r.scale).toFixed(5)})`;
     }
     // the colour-variation field is fixed to the world: it moves and scales with the plant
     const tint = tintRef.current;
@@ -213,13 +240,12 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
 
   /** A camera move in progress (see `fit`). */
   const glide = useRef(0);
-  const fit = (smooth = false): void => {
+  /** The camera that frames the plant (with its supports when `all`) in the space the controls leave free. */
+  const fitTarget = (all: boolean): Camera & { w: number; h: number } => {
     const svg = svgRef.current;
-    if (!svg) return;
-    cancelAnimationFrame(glide.current);
-    const w = svg.clientWidth || 800;
-    const h = svg.clientHeight || 600;
-    const b = plantBounds(plantRef.current, framingRef.current === 'all');
+    const w = svg?.clientWidth || 800;
+    const h = svg?.clientHeight || 600;
+    const b = plantBounds(plantRef.current, all);
     if (lampRef.current !== null) b.minY = Math.min(b.minY, lampRef.current - LAMP_REACH);
     const pad = interactive ? Math.min(46, w * 0.06) : 10;
     const ins = insetRef.current ?? { top: 0, right: 0, bottom: 0, left: 0 };
@@ -229,7 +255,33 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     const bw = Math.max(60, b.maxX - b.minX);
     const bh = Math.max(60, b.maxY - b.minY);
     const k = Math.min((fw - pad * 2) / bw, (fh - pad * 2) / bh, 4);
-    const to = { k, x: ins.left + fw / 2 - ((b.minX + b.maxX) / 2) * k, y: ins.top + fh / 2 - ((b.minY + b.maxY) / 2) * k };
+    return { k, x: ins.left + fw / 2 - ((b.minX + b.maxX) / 2) * k, y: ins.top + fh / 2 - ((b.minY + b.maxY) / 2) * k, w, h };
+  };
+  /**
+   * The room is as big as the plant needs: the whole plant, framed, must fit in front of the back wall.
+   * It grows in steps as the plant does (so the wall does not creep) and never shrinks under the same plant.
+   */
+  const updateRoom = (): void => {
+    const t = fitTarget(true);
+    const left = -t.x / t.k;
+    const right = (t.w - t.x) / t.k;
+    const top = -t.y / t.k;
+    const need = Math.max(0.5, (Math.max(-left, right) / (ROOM_W / 2)) * 1.04, ((floorRef.current - top) / ROOM_FLOOR) * 1.04);
+    const held = roomOf.current.plant === plantRef.current ? roomOf.current.scale : 0;
+    const scale = need <= held ? held : Math.pow(1.3, Math.ceil(Math.log(need) / Math.log(1.3) - 1e-9));
+    const floor = floorRef.current;
+    if (roomOf.current.plant !== plantRef.current || scale !== roomRef.current.scale || floor !== roomRef.current.floor) {
+      roomOf.current = { plant: plantRef.current, scale };
+      roomRef.current = roomAt(scale, floor);
+      setRoom(roomRef.current);
+    }
+  };
+  const fit = (smooth = false): void => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    cancelAnimationFrame(glide.current);
+    updateRoom();
+    const { w, h, ...to } = fitTarget(framingRef.current === 'all');
     const from = { ...cam.current };
     if (!smooth || Math.abs(Math.log(to.k / from.k)) + Math.abs(to.x - from.x) / w + Math.abs(to.y - from.y) / h < 0.004) {
       cam.current = to;
@@ -381,7 +433,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     };
     const zoomAt = (p: { x: number; y: number }, factor: number): void => {
       const c = cam.current;
-      const k = Math.min(40, Math.max(0.05, c.k * factor));
+      const k = Math.min(40, Math.max(0.05, minZoom.current, c.k * factor));
       const f = k / c.k;
       cam.current = { k, x: p.x - (p.x - c.x) * f, y: p.y - (p.y - c.y) * f };
       applyCamera();
@@ -662,6 +714,12 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   }, [bounds, plant, version, !!day, look.lamp]); // eslint-disable-line react-hooks/exhaustive-deps
   const lampMoved = lampRef.current !== lampY;
   lampRef.current = lampY;
+  // the room follows the plant, the floor and the space the controls leave
+  useLayoutEffect(() => {
+    updateRoom();
+    applyCamera();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plant, version, floorY, lampY, look.backdrop, inset?.top, inset?.right, inset?.bottom, inset?.left]);
   useEffect(() => {
     if (lampMoved && autoTrack) fit(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -796,9 +854,9 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
           <clipPath id={`${uid}-soil`}>
             <rect x={-20000} y={-40000} width={40000} height={40000.4} />
           </clipPath>
-          {!plain && <WorldBackdrop uid={uid} look={look} groundY={floorY} />}
+          {!plain && <WorldBackdrop uid={uid} look={look} groundY={floorY} room={hasWalls(look) ? room : null} />}
           {grid}
-          {lampY !== null && <LampView uid={uid} y={lampY} on={day!.lampOn} />}
+          {lampY !== null && <LampView uid={uid} y={lampY} on={day!.lampOn} ceiling={hasWalls(look) ? room.y0 : null} />}
           <PotView plant={plant} uid={uid} scene={floorScene} look={look} mossy={Math.min(3, Math.floor(clock / 45))} />
           {drawn}
           <g ref={lifeRef} data-role="screen" pointerEvents="none" />

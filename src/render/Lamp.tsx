@@ -8,7 +8,7 @@ import { memo } from 'react';
  */
 export const LAMP_REACH = 62; // from the shade's lower edge up to the top of its fitting
 
-export const LampView = memo(function LampView({ uid, y, on }: { uid: string; y: number; on: boolean }) {
+export const LampView = memo(function LampView({ uid, y, on, ceiling = null }: { uid: string; y: number; on: boolean; ceiling?: number | null }) {
   return (
     <g data-kind="lamp" data-role="screen" data-on={on ? '1' : '0'} pointerEvents="none" style={{ transform: `translateY(${y}px)`, transition: 'transform 1.6s ease' }}>
       <defs>
@@ -32,7 +32,9 @@ export const LampView = memo(function LampView({ uid, y, on }: { uid: string; y:
         <path d="M-40 2L40 2L330 620L-330 620Z" fill={`url(#${uid}-beam)`} />
         <ellipse cx={0} cy={18} rx={210} ry={150} fill={`url(#${uid}-glow)`} />
       </g>
-      <path d="M0 -58V-30000" stroke="#4b4638" strokeWidth={1.6} />
+      {/* the cord runs up to the ceiling, where there is one */}
+      <path d={`M0 -58V${ceiling === null ? -30000 : (ceiling - y).toFixed(1)}`} stroke="#4b4638" strokeWidth={1.6} />
+      {ceiling !== null && <path d={`M-9 ${(ceiling - y).toFixed(1)}h18l-4 7h-10z`} fill="#4b4638" />}
       <path d="M-5 -46Q-5 -60 0 -60Q5 -60 5 -46Z" fill="#3b3a30" />
       <path d="M-46 0C-45 -24 -30 -42 -8 -46L8 -46C30 -42 45 -24 46 0Z" fill={`url(#${uid}-lamp)`} stroke="#2c3329" strokeOpacity={0.6} strokeWidth={0.8} />
       <ellipse cx={0} cy={0} rx={46} ry={6.5} fill={on ? '#fff1b8' : '#6f6c5c'} stroke="#2c3329" strokeOpacity={0.5} strokeWidth={0.8} style={{ transition: 'fill 2.5s ease' }} />
