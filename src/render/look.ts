@@ -35,6 +35,13 @@ export function lightDir(look: Look): Vec {
   return { x: -Math.sin(a), y: Math.cos(a) };
 }
 
+/**
+ * Strength of the shadow an organ throws behind itself. It is drawn as an offset copy of the organ, which is
+ * right over a wall or a sheet of paper; in front of a window or open forest there is nothing to catch it,
+ * so there it is kept faint (it still falls on the plant's own leaves).
+ */
+export const castShadow = (look: Look): number => look.shadow * (look.backdrop === 'conservatory' || look.backdrop === 'mist' ? 0.38 : 1);
+
 /** How squarely a surface running along `angle` faces the light: 0 edge-on .. 1 square-on. */
 export function facingLight(look: Look, angle: number): number {
   const d = lightDir(look);

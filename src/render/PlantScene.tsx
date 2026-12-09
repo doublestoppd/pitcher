@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import { PAPER } from '../engine/color';
 import { matToSvg, smoothstep } from '../engine/geometry';
 import { matureLeaf } from '../engine/leafShape';
+import { pitcherCollisionWorld } from '../engine/pitcherShape';
 import { NO_SWAY, chainPose, leafDecline, pitcherDecline } from '../engine/pose';
 import type { Sway } from '../engine/pose';
 import type { SolveDebug } from '../engine/solver';
@@ -132,6 +133,8 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   /** The plant's own bounds (no supports), for the colour-variation field. */
   const tintBox = useRef(plantBounds(plant, false));
   const lifeRef = useRef<SVGGElement>(null);
+  /** Where the table top is drawn (see `floorScene`). */
+  const floorRef = useRef(plant.scene.groundY);
   const audio = useRef<AmbientAudio | null>(null);
   const cam = useRef<Camera>({ x: 0, y: 0, k: 1 });
   const clockRef = useRef(clock);
@@ -594,7 +597,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
         const view = { cx: ((svg?.clientWidth ?? 0) / 2 - cam.current.x) / k, cy: ((svg?.clientHeight ?? 0) / 2 - cam.current.y) / k, k };
         const loud = life.step(ms / 1000, plantRef.current, clockRef.current, lk.wind, view, {
           onDrip: (x, strength) => audio.current?.drip(((x - view.cx) * k) / Math.max(200, svg?.clientWidth ?? 800) * 2, strength),
-        });
+        }, floorRef.current);
         audio.current?.setBuzz(loud);
       }
       audio.current?.setWind(gustAt(ms / 1000, 0), lk.wind);
@@ -616,6 +619,31 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
 
   /* -------------------------------------------------------------- scene */
   const bounds = useMemo(() => plantBounds(plant), [plant, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A plant that hangs lower than the surface its pot stands on is stood higher: the table is drawn further
+  // down and the pot gets a stand, so nothing trails through the table top. The engine keeps its own geometry
+  // off its ground, but the drawn stems also sag under what they carry (render/bend), and that knows no floor.
+  // Drawing only: the engine's ground is unchanged. The stand grows in steps so it does not creep.
+  const floorScene = useMemo(() => {
+    const g = plant.scene.groundY;
+    const sag = bendMatrices(plant, clock, null, 0);
+    let low = -Infinity;
+    const drop = (nodeId: string, x: number, y: number, r: number): void => {
+      const m = sag.get(nodeId);
+      const yy = (m ? m[1] * x + m[3] * y + m[5] : y) + r;
+      if (yy > low) low = yy;
+    };
+    for (const leaf of Object.values(plant.leaves)) {
+      if (leafDecline(plant, leaf, clock) >= 1) continue;
+      const tip = matureLeaf(leaf).tip;
+      drop(leaf.nodeId, tip.x, tip.y, 2);
+      const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
+      const p = t?.pitcherId ? plant.pitchers[t.pitcherId] : null;
+      if (p) for (const c of pitcherCollisionWorld(p)) drop(leaf.nodeId, c.x, c.y, c.r);
+    }
+    return low + 22 > g ? { ...plant.scene, groundY: g + Math.ceil((low + 22 - g) / 36) * 36 } : plant.scene;
+  }, [plant, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const floorY = floorScene.groundY;
+  floorRef.current = floorY;
 
   // Painting order of every piece (see render/drawOrder). A vine is painted internode by internode.
   // The order is carried from one growth event to the next, so pieces already on screen keep their places.
@@ -743,9 +771,9 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
           <clipPath id={`${uid}-soil`}>
             <rect x={-20000} y={-40000} width={40000} height={40000.4} />
           </clipPath>
-          {!plain && <WorldBackdrop uid={uid} look={look} groundY={plant.scene.groundY} />}
+          {!plain && <WorldBackdrop uid={uid} look={look} groundY={floorY} />}
           {grid}
-          <PotView plant={plant} uid={uid} scene={plant.scene} look={look} mossy={Math.min(3, Math.floor(clock / 45))} />
+          <PotView plant={plant} uid={uid} scene={floorScene} look={look} mossy={Math.min(3, Math.floor(clock / 45))} />
           {drawn}
           <g ref={lifeRef} data-role="screen" pointerEvents="none" />
           <DebugOverlay plant={plant} flags={debug} lastSolve={lastSolve} clock={clock} version={version} />

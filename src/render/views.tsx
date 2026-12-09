@@ -1,7 +1,7 @@
 import { memo } from 'react';
 import { getAsset } from '../engine/assets';
 import { darken, depthTint, lighten, mix } from '../engine/color';
-import { add, cubic, f1, f2, fromAngle, matToSvg, polyPath, ribbonOutline, ribbonPath, rotate, smoothstep } from '../engine/geometry';
+import { add, cubic, cubicTangent, f1, f2, fromAngle, matToSvg, polyPath, ribbonOutline, rotate, smoothPath, smoothstep } from '../engine/geometry';
 
 import { chainPose, stemRadius, vineSegmentsAt } from '../engine/pose';
 import { rngFor } from '../engine/rng';
@@ -9,9 +9,11 @@ import { nearestSupport, supportRails } from '../engine/supports';
 import type { ChainPose } from '../engine/pose';
 import type { Leaf, Pitcher, PitcherAppearance, Plant, Vec, Vine } from '../engine/types';
 import { buildLeafArt, leafColors } from './leafArt';
-import { DEFAULT_LOOK, lightDir } from './look';
+import { DEFAULT_LOOK, castShadow, lightDir } from './look';
 import type { Look } from './look';
+import { bow, ovalPath, signed, unit } from './organic';
 import { lidArt, pitcherPalette, pitcherStaticArt } from './pitcherArt';
+import { tendrilArtPath } from './tendrilArt';
 
 /**
  * SVG views. They only draw: every position comes from engine/pose and the
@@ -34,7 +36,8 @@ const SHADOW = '#2c3322';
 export const leafTransform = (base: Vec, rot: number): string =>
   `translate(${f2(base.x)} ${f2(base.y)}) rotate(${f2((rot * 180) / Math.PI)})`;
 
-export const tendrilPath = (c: ChainPose): string => (c.tendrilPts && c.tendrilWidths ? ribbonPath(c.tendrilPts, c.tendrilWidths, f2) : '');
+/** The tendril's drawn outline (see render/tendrilArt: the engine's curve, with a waver and a proper loop). */
+export const tendrilPath = (c: ChainPose): string => tendrilArtPath(c);
 
 export const domId = (uid: string, id: string): string => `${uid}-${id.replace(/\./g, '_')}`;
 
@@ -79,26 +82,30 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
   const mi = Math.floor(c.leafGeom.nrm.length / 2);
   const nearLit = c.leafGeom.nrm[mi].x * off.x + c.leafGeom.nrm[mi].y * off.y < 0;
   if (lod > 0) {
-    // small on screen: flat lamina and midrib only (far fewer paths to paint)
+    // small on screen: flat lamina and midrib only (far fewer paths to paint). The two halves are brought
+    // close together in tone: at this size a clearly paler half reads as a white rim along the leaf.
+    const nearSmall = mix(colors.near, colors.far, 0.3);
+    const farSmall = mix(colors.far, colors.near, 0.25);
+    const ribSmall = mix(colors.midrib, colors.near, 0.35);
     return (
       <g data-oid={leaf.id} data-kind="leaf" data-anim={`leaf:${leaf.id}`} transform={leafTransform(c.base, c.leafRot)} opacity={fadeOut(c.leafDecline)}>
         {lod === 1 ? (
           <>
-            <path d={art.far} fill={colors.far} />
-            <path d={art.near} fill={colors.near} />
+            <path d={art.far} fill={farSmall} />
+            <path d={art.near} fill={nearSmall} />
           </>
         ) : (
-          <path d={art.outline} fill={colors.near} />
+          <path d={art.outline} fill={mix(colors.near, colors.far, 0.45)} />
         )}
         {(lod === 1 || selected) && <path d={art.outline} fill="none" stroke={selected ? ACCENT : colors.stroke} strokeOpacity={selected ? 1 : 0.6} strokeWidth={selected ? 1.4 : sw} />}
-        <path d={art.midrib} fill={colors.midrib} />
+        <path d={art.midrib} fill={ribSmall} />
         {art.clasp && <path d={art.clasp} fill={claspFill} />}
       </g>
     );
   }
   return (
     <g data-oid={leaf.id} data-kind="leaf" data-anim={`leaf:${leaf.id}`} transform={leafTransform(c.base, c.leafRot)} opacity={fadeOut(c.leafDecline)}>
-      {leaf.depth > -0.5 && look.shadow > 0 && <path d={art.outline} fill={SHADOW} opacity={f2(Math.min(0.3, 0.1 * look.shadow))} transform={`translate(${f1(off.x)} ${f1(off.y)})`} />}
+      {leaf.depth > -0.5 && look.shadow > 0 && <path d={art.outline} fill={SHADOW} opacity={f2(Math.min(0.3, 0.1 * castShadow(look)))} transform={`translate(${f1(off.x)} ${f1(off.y)})`} />}
       <path d={art.far} fill={colors.far} />
       <path d={art.near} fill={colors.near} />
       {/* shared gradient (see LEAF_SHADE_DEFS): deeper green where the blade leaves the stem, paler toward the tip */}
@@ -106,7 +113,7 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
       {art.sheen && <path d={art.sheen} fill="none" stroke={colors.sheen} strokeOpacity={0.12} strokeWidth={f1(art.sheenWidth)} strokeLinecap="round" />}
       {art.sheen && <path d={art.sheen} fill="none" stroke={colors.sheen} strokeOpacity={0.16} strokeWidth={f1(art.sheenWidth * 0.3)} strokeLinecap="round" />}
       <path d={art.veins} fill="none" stroke={colors.vein} strokeOpacity={0.26} strokeWidth={0.4} />
-      <path d={art.sideVeins} fill="none" stroke={colors.sheen} strokeOpacity={0.2} strokeWidth={0.35} />
+      <path d={art.sideVeins} fill="none" stroke={colors.vein} strokeOpacity={0.2} strokeWidth={0.35} strokeLinecap="round" />
       {fine && <path d={art.mottle} fill={colors.sheen} opacity={0.07} />}
       {fine && art.fold && <path d={art.fold} fill="none" stroke={colors.stroke} strokeOpacity={0.16} strokeWidth={f1(art.foldWidth)} strokeLinecap="round" />}
       {art.spots && <path d={art.spots} fill="#6a5632" opacity={0.42} />}
@@ -170,14 +177,21 @@ export const TendrilView = memo(function TendrilView({ plant, leaf, clockKey, se
   if (!c.tendril) return null;
   // a tendril that has reached a support winds round it: a few turns drawn across the rail
   let wrap = '';
+  // The supports are drawn behind the whole plant. Where a leaf lies over the rail the coil would wind round
+  // nothing, so a short piece of rail is drawn again through the coil (it fades out at both ends).
+  let rail: { x1: number; y1: number; x2: number; y2: number; stake: boolean } | null = null;
   const grip = c.tendril.grip;
-  if (grip && c.tendrilPts && clock - c.tendril.bornAt > 2.2 && nearestSupport(plant.scene, grip, 5)) {
+  const hit = grip && c.tendrilPts && clock - c.tendril.bornAt > 2.2 ? nearestSupport(plant.scene, grip, 5) : null;
+  if (hit && c.tendrilPts) {
     const end = c.tendrilPts[c.tendrilPts.length - 1];
-    const hit = nearestSupport(plant.scene, grip, 5)!;
     const turns = Math.min(4, Math.floor((clock - c.tendril.bornAt - 2.2) / 0.7) + 1);
     const nx = -hit.tangent.y;
     const ny = hit.tangent.x;
     const up = hit.tangent.y <= 0 ? 1 : -1;
+    const tx = hit.tangent.x * up;
+    const ty = hit.tangent.y * up;
+    const span = 1.2 + turns * 2.5;
+    rail = { x1: hit.point.x - tx * 7, y1: hit.point.y - ty * 7, x2: hit.point.x + tx * (span + 7), y2: hit.point.y + ty * (span + 7), stake: hit.support.kind === 'stake' };
     for (let i = 0; i < turns; i++) {
       const ox = end.x + hit.tangent.x * up * (1.2 + i * 2.5);
       const oy = end.y + hit.tangent.y * up * (1.2 + i * 2.5);
@@ -199,8 +213,24 @@ export const TendrilView = memo(function TendrilView({ plant, leaf, clockKey, se
     />
   );
   if (!wrap) return body;
+  const railId = `rl-${c.tendril.id.replace(/\./g, '_')}`;
+  const railD = rail ? `M${f1(rail.x1)} ${f1(rail.y1)}L${f1(rail.x2)} ${f1(rail.y2)}` : '';
   return (
     <g data-oid={c.tendril.id} data-kind="tendril" opacity={fadeOut(c.leafDecline)}>
+      {rail && (
+        <>
+          {[['a', '#7d6a48'], ['b', '#b09a6e']].map(([k, colour]) => (
+            <linearGradient key={k} id={`${railId}${k}`} gradientUnits="userSpaceOnUse" x1={f1(rail.x1)} y1={f1(rail.y1)} x2={f1(rail.x2)} y2={f1(rail.y2)}>
+              <stop offset="0" stopColor={colour} stopOpacity="0" />
+              <stop offset="0.3" stopColor={colour} stopOpacity="1" />
+              <stop offset="0.7" stopColor={colour} stopOpacity="1" />
+              <stop offset="1" stopColor={colour} stopOpacity="0" />
+            </linearGradient>
+          ))}
+          <path d={railD} fill="none" stroke={`url(#${railId}a)`} strokeWidth={rail.stake ? 5.4 : 4.4} />
+          <path d={railD} fill="none" stroke={`url(#${railId}b)`} strokeWidth={rail.stake ? 4 : 3} />
+        </>
+      )}
       {body}
       <path d={wrap} fill="none" stroke={darken(col, 0.3)} strokeWidth={2} strokeLinecap="round" />
       <path d={wrap} fill="none" stroke={col} strokeWidth={1.4} strokeLinecap="round" />
@@ -236,10 +266,12 @@ interface ArtworkProps {
   gid: string;
   look?: Look;
   lod?: number;
+  /** Colour of the tendril this pitcher hangs from: its base runs into that colour where the two meet. */
+  stalkColor?: string;
 }
 
 /** The layered pitcher artwork in unit asset space (no transform of its own). */
-export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth, lidOpen, senescence, selected, gid, look = DEFAULT_LOOK, lod = 0 }: ArtworkProps) {
+export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth, lidOpen, senescence, selected, gid, look = DEFAULT_LOOK, lod = 0, stalkColor }: ArtworkProps) {
   const art = pitcherStaticArt(pitcher, seed);
   const pal = pitcherPalette(appearance, tendrilColor, youth, senescence, pitcher.depth, look.haze);
   const ld = lightDir(look);
@@ -296,6 +328,14 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
             <stop offset="1" stopColor="#8a6f48" stopOpacity={f2(Math.max(0, senescence - 0.6))} />
           </linearGradient>
         )}
+        {stalkColor && (
+          // the artwork's origin is the point the tendril arrives at
+          <radialGradient id={`${gid}-t`} gradientUnits="userSpaceOnUse" cx="0" cy="0" r="0.2">
+            <stop offset="0" stopColor={stalkColor} stopOpacity="0.95" />
+            <stop offset="0.45" stopColor={stalkColor} stopOpacity="0.6" />
+            <stop offset="1" stopColor={stalkColor} stopOpacity="0" />
+          </radialGradient>
+        )}
         <clipPath id={`${gid}-c`}>
           <path d={art.outline} />
         </clipPath>
@@ -307,7 +347,7 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
         </clipPath>
       </defs>
       {pitcher.depth > -0.5 && look.shadow > 0 && (
-        <path d={art.outline} fill={SHADOW} opacity={f2(Math.min(0.34, 0.13 * look.shadow))} transform={`translate(${f2(0.064 * ld.x * pitcher.facing * (1 + 0.3 * pitcher.depth))} ${f2(0.06 * ld.y)})`} />
+        <path d={art.outline} fill={SHADOW} opacity={f2(Math.min(0.34, 0.13 * castShadow(look)))} transform={`translate(${f2(0.064 * ld.x * pitcher.facing * (1 + 0.3 * pitcher.depth))} ${f2(0.06 * ld.y)})`} />
       )}
       {art.hairs && <path d={art.hairs} fill="none" stroke={pal.stroke} strokeWidth={0.0035} strokeOpacity={0.6} strokeLinecap="round" />}
       {art.wings && <path d={art.wings} fill={pal.wing} stroke={pal.stroke} strokeWidth={0.004} strokeOpacity={0.6} />}
@@ -341,6 +381,8 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
         <path d={art.highlight[hi]} fill="none" stroke={light} strokeOpacity={0.12} strokeWidth={0.085} strokeLinecap="round" />
         <path d={art.highlightFine[hi]} fill="none" stroke={light} strokeOpacity={0.2} strokeWidth={0.026} strokeLinecap="round" />
         <path d={art.glint[hi]} fill="none" stroke={light} strokeOpacity={0.5 * (1 - senescence * 0.8)} strokeWidth={0.011} strokeLinecap="round" />
+        {/* the narrow base, where the form shading piles up into a dark cap, runs into the tendril instead */}
+        {stalkColor && <circle cx={0} cy={0} r={0.2} fill={`url(#${gid}-t)`} />}
       </g>
       <path d={art.outline} fill="none" stroke={selected ? ACCENT : pal.stroke} strokeOpacity={selected ? 1 : 0.75} strokeWidth={selected ? 0.02 : 0.0085} strokeLinejoin="round" />
       {art.teeth && <path d={art.teeth} fill={pal.rimDark} stroke={pal.rimDark} strokeWidth={0.003} strokeLinejoin="round" />}
@@ -402,6 +444,7 @@ export const PitcherView = memo(function PitcherView({ plant, leaf, pitcher, app
         gid={domId(uid, pitcher.id)}
         look={look}
         lod={lod}
+        stalkColor={lod > 0 ? undefined : leafColors(plant.genome, leaf, clock - leaf.bornAt, look, Math.max(c.leafDecline, c.pitcherDecline * 0.8)).midrib}
       />
     </g>
   );
@@ -437,7 +480,12 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected, l
   const firstBorn = segs[0].node.bornAt;
   const radii = segs.map((seg, si) => stemRadius(plant, vine, seg.node.bornAt, clock) * (si === segs.length - 1 ? 0.8 : 1));
   const r0 = stemRadius(plant, vine, firstBorn, clock) * (vine.kind === 'lateral' ? 0.9 : 1.12);
-  const STEPS = 7;
+  const STEPS = 8;
+  /** A ribbon with smooth sides and square ends (the ends butt against the neighbouring piece). */
+  const smoothRibbon = (cl: Vec[], hw: number[]): string => {
+    const o = ribbonOutline(cl, hw);
+    return smoothPath(o.slice(0, cl.length), false, f1) + smoothPath(o.slice(cl.length), false, f1).replace('M', 'L') + 'Z';
+  };
   // One group per internode, so each can turn about its own joint when the stem bends (see render/bend).
   const parts = segs.map((seg, si) => {
     if (si < from || si >= to) return null;
@@ -446,14 +494,25 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected, l
     const rPrev = si === 0 ? r0 : radii[si - 1];
     const pts: Vec[] = [];
     const w: number[] = [];
+    // No stem is ruled. Each internode bows a little to one side and is a touch fuller or leaner than its
+    // neighbours. Both are zero at the nodes, with zero slope, so every joint, leaf and branch stays exactly
+    // where the engine put it; the values come from the node's id, so they never change.
+    const chord = Math.hypot(seg.p3.x - seg.p0.x, seg.p3.y - seg.p0.y);
+    const lean = Math.min(chord * 0.065, Math.max(1.3, r * 1.1)) * signed(seg.node.id, 'bow');
+    const skew = 0.8 + 0.5 * unit(seg.node.id, 'skew');
+    const belly = 0.08 * signed(seg.node.id, 'belly');
     for (let i = 0; i <= STEPS; i++) {
       const t = i / STEPS;
-      pts.push(cubic(seg.p0, seg.c1, seg.c2, seg.p3, t));
+      const p = cubic(seg.p0, seg.c1, seg.c2, seg.p3, t);
+      const tan = cubicTangent(seg.p0, seg.c1, seg.c2, seg.p3, t);
+      const tl = Math.hypot(tan.x, tan.y) || 1;
+      const o = lean * bow(Math.pow(t, skew));
+      pts.push({ x: p.x - (tan.y / tl) * o, y: p.y + (tan.x / tl) * o });
       // a side shoot swells where it leaves its parent, like a branch collar
       const k = si === 0 && vine.kind === 'lateral' ? Math.max(0, 1 - t / 0.45) : 0;
-      // nodes are slightly swollen: the stem thickens into each one and narrows again after it
-      const knuckle = isLast ? 0 : 0.11 * Math.pow(t, 6);
-      w.push((rPrev + (r - rPrev) * t) * (1 + 0.5 * k * k + knuckle + (si > 0 ? 0.11 * Math.pow(1 - t, 6) : 0)));
+      // nodes are slightly swollen: the stem thickens gently into each one and eases out of it again
+      const knuckle = isLast ? 0 : 0.06 * Math.pow(t, 3);
+      w.push((rPrev + (r - rPrev) * t) * (1 + 0.5 * k * k + knuckle + (si > 0 ? 0.06 * Math.pow(1 - t, 3) : 0) + belly * bow(t)));
     }
     if (si === 0) {
       // every vine starts with a rounded heel rather than a cut edge
@@ -471,31 +530,40 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected, l
     const b = outline.slice(pts.length).reverse();
     const lit = litFirst ? a : b;
     const dim = litFirst ? b : a;
-    const inset = (side: Vec[], f: number): string => polyPath(side.map((p, i) => ({ x: pts[i].x + (p.x - pts[i].x) * f, y: pts[i].y + (p.y - pts[i].y) * f })), false, f1);
+    const inset = (side: Vec[], f: number): string => smoothPath(side.map((p, i) => ({ x: pts[i].x + (p.x - pts[i].x) * f, y: pts[i].y + (p.y - pts[i].y) * f })), false, f1);
     const wood = smoothstep(7, 42, clock - seg.node.bornAt) * (0.68 + 0.16 * ((hashOf(seg.node.id) % 100) / 100));
-    // node: a slight collar where the leaf clasps the stem
-    const n = fromAngle(seg.heading + Math.PI / 2, r * 1.12);
+    const body = mix(green, woody, wood);
     const rTip = r;
     const age = clock - seg.node.bornAt;
     const sr = rngFor(plant.seed, seg.node.id, 'stem');
-    // bark: short fissures along woody internodes
+    // bark: short fissures along woody internodes, each with a slight curve of its own
     let bark = '';
     if (wood > 0.3) {
       for (let i = 0; i < 4; i++) {
         const i0 = 1 + Math.floor(sr.next() * (pts.length - 3));
         const f = sr.spread() * 0.7;
-        const at = (j: number): Vec => ({ x: pts[j].x + (a[j].x - pts[j].x) * f, y: pts[j].y + (a[j].y - pts[j].y) * f });
-        const p0 = at(i0);
-        const p1 = at(Math.min(pts.length - 1, i0 + 1 + Math.floor(sr.next() * 2)));
-        bark += `M${f1(p0.x)} ${f1(p0.y)}L${f1(p1.x)} ${f1(p1.y)}`;
+        const at = (j: number, ff: number): Vec => ({ x: pts[j].x + (a[j].x - pts[j].x) * ff, y: pts[j].y + (a[j].y - pts[j].y) * ff });
+        const i1 = Math.min(pts.length - 1, i0 + 1 + Math.floor(sr.next() * 2));
+        const p0 = at(i0, f);
+        const p1 = at(i1, f + 0.1 * signed(seg.node.id, `bark${i}`));
+        const fm = f + 0.22 * signed(seg.node.id, `barkm${i}`);
+        const m0 = at(i0, fm);
+        const m1 = at(i1, fm);
+        bark += `M${f1(p0.x)} ${f1(p0.y)}Q${f1((m0.x + m1.x) / 2)} ${f1((m0.y + m1.y) / 2)} ${f1(p1.x)} ${f1(p1.y)}`;
       }
     }
-    // the scar a fallen leaf leaves behind
-    const scarred = seg.node.leafId === null && age > 3;
-    const sn = fromAngle(seg.heading + Math.PI / 2, r * 0.75);
-    const st = fromAngle(seg.heading, r * 0.55);
-    const scar = scarred ? `M${f1(seg.p3.x - sn.x)} ${f1(seg.p3.y - sn.y)}Q${f1(seg.p3.x - st.x)} ${f1(seg.p3.y - st.y)} ${f1(seg.p3.x + sn.x)} ${f1(seg.p3.y + sn.y)}` : '';
-    // aerial roots: old nodes close to the soil send down a few wiry roots
+    // The node itself: a faint crease part of the way round, bowed a little. A full straight line at every
+    // node (with the stem swelling into it) read as the rim of a cup: bamboo.
+    const across = fromAngle(seg.heading + Math.PI / 2, r);
+    const along = fromAngle(seg.heading, r);
+    const nodeSide = signed(seg.node.id, 'side') >= 0 ? 1 : -1;
+    const cr0 = { x: seg.p3.x + across.x * nodeSide * 0.98, y: seg.p3.y + across.y * nodeSide * 0.98 };
+    const cr1 = { x: seg.p3.x - across.x * nodeSide * 0.25, y: seg.p3.y - across.y * nodeSide * 0.25 };
+    const crease = isLast || seg.node.leafId === null ? '' : `M${f1(cr0.x)} ${f1(cr0.y)}Q${f1((cr0.x + cr1.x) / 2 - along.x * 0.22)} ${f1((cr0.y + cr1.y) / 2 - along.y * 0.22)} ${f1(cr1.x)} ${f1(cr1.y)}`;
+    // the scar a fallen leaf leaves behind: a small flat mark on the side the leaf stood on
+    const scarred = seg.node.leafId === null && age > 3 && !isLast;
+    const scar = scarred ? ovalPath({ x: seg.p3.x + across.x * nodeSide * 0.5, y: seg.p3.y + across.y * nodeSide * 0.5 }, Math.max(0.5, r * 0.2), Math.max(0.6, r * 0.3), seg.heading) : '';
+    // aerial roots: old nodes close to the soil send down a few wiry roots, none of them straight
     let roots = '';
     if (age > 34 && vine.kind !== 'lateral' && seg.p3.y < -6 && seg.p3.y > -150 && sr.next() < 0.75) {
       const grown = smoothstep(34, 60, age);
@@ -504,16 +572,35 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected, l
         const side = sr.next() < 0.5 ? -1 : 1;
         const drop = -seg.p3.y * grown;
         const out = side * (6 + sr.next() * 16);
-        roots += `M${f1(seg.p3.x + side * r * 0.6)} ${f1(seg.p3.y)}c${f1(out * 0.9)} ${f1(drop * 0.25)} ${f1(out * (0.3 + sr.next()))} ${f1(drop * 0.7)} ${f1(out * (0.8 + sr.next() * 0.8))} ${f1(drop)}`;
+        const q0 = { x: seg.p3.x + side * r * 0.6, y: seg.p3.y };
+        const q1 = { x: q0.x + out * 0.9, y: q0.y + drop * 0.25 };
+        const q2 = { x: q0.x + out * (0.3 + sr.next()), y: q0.y + drop * 0.7 };
+        const q3 = { x: q0.x + out * (0.8 + sr.next() * 0.8), y: q0.y + drop };
+        const wig = Math.min(3, drop * 0.035) * (0.4 + sr.next() * 0.8);
+        const ph = sr.next() * 6.28;
+        const waves = 0.7 + sr.next() * 1.1;
+        const line: Vec[] = [];
+        for (let j = 0; j <= 7; j++) {
+          const t = j / 7;
+          const q = cubic(q0, q1, q2, q3, t);
+          line.push({ x: q.x + wig * Math.sin(Math.PI * t) * Math.sin(waves * 2 * Math.PI * t + ph), y: q.y });
+        }
+        roots += smoothPath(line, false, f1);
       }
     }
-    const cut = fromAngle(seg.heading + Math.PI / 2, rTip * 0.95);
+    const cut = fromAngle(seg.heading + Math.PI / 2 + 0.22 * nodeSide, rTip * 0.95);
     const tipLen = 9 + rTip * 3.2;
+    const whole = segs.length === vine.nodeIds.length;
+    const growingTip = isLast && (vine.active || !whole);
+    // a finished shoot ends in a small blunt bud, not a sawn-off end
+    const dormant = isLast && whole && !vine.active && !vine.pruned;
+    const budLen = rTip * 1.5 + 1.2;
     const part = (
       <g key={seg.node.id} data-anim={`seg:${seg.node.id}`} clipPath={si === 0 && soilClip && vine.parentNodeId === null ? `url(#${soilClip})` : undefined}>
-        {/* the fill carries a hairline of its own colour so neighbouring internodes never show a seam */}
-        <path d={polyPath(outline, true, f1)} fill={green} stroke={green} strokeWidth={0.5} strokeLinejoin="round" />
-        {wood > 0.04 && <path d={polyPath(outline, true, f1)} fill={woody} opacity={f2(wood)} />}
+        {/* The fill carries a hairline of its own colour so neighbouring internodes never show a seam. (Green and
+            wood are mixed into one colour: as a green shape with wood laid over it, each internode's green hairline
+            showed over its neighbour's wood as a ring at every joint.) */}
+        <path d={polyPath(outline, true, f1)} fill={body} stroke={body} strokeWidth={0.5} strokeLinejoin="round" />
         {roots && <path d={roots} fill="none" stroke={depthTint('#8c6f52', vine.depth, look.haze)} strokeWidth={f1(Math.max(0.7, r * 0.28))} strokeLinecap="round" />}
         {selected || !fine ? (
           <path d={polyPath(a, false, f1) + polyPath(b, false, f1)} fill="none" stroke={edge} strokeWidth={selected ? 1.4 : 0.6} strokeLinecap="round" strokeLinejoin="round" />
@@ -524,25 +611,32 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected, l
           </>
         )}
         {fine && bark && <path d={bark} fill="none" stroke="#3d3222" strokeOpacity={f2(0.3 * wood)} strokeWidth={0.5} strokeLinecap="round" />}
-        {scar && (
-          <>
-            <path d={scar} fill="none" stroke="#5b4a33" strokeOpacity={0.7} strokeWidth={f1(Math.max(0.8, r * 0.3))} strokeLinecap="round" />
-            <path d={scar} fill="none" stroke="#d9c9a3" strokeOpacity={0.5} strokeWidth={0.4} strokeLinecap="round" transform="translate(0 0.6)" />
-          </>
-        )}
         <path d={inset(dim, 0.55)} fill="none" stroke="#1c2414" strokeOpacity={0.22} strokeWidth={f1(Math.max(0.8, r * 0.55))} />
         <path d={inset(lit, 0.4)} fill="none" stroke={lighten(green, 0.6)} strokeOpacity={0.34} strokeWidth={f1(Math.max(0.7, r * 0.3))} />
-        <path d={`M${f1(seg.p3.x - n.x)} ${f1(seg.p3.y - n.y)}L${f1(seg.p3.x + n.x)} ${f1(seg.p3.y + n.y)}`} stroke={darken(green, 0.5)} strokeOpacity={0.35} strokeWidth={0.7} strokeLinecap="round" />
-        {isLast && vine.pruned && segs.length === vine.nodeIds.length && (
+        {crease && <path d={crease} fill="none" stroke={darken(body, 0.5)} strokeOpacity={0.24} strokeWidth={0.6} strokeLinecap="round" />}
+        {scar && fine && <path d={scar} fill="#4a3c29" fillOpacity={0.34} />}
+        {isLast && vine.pruned && whole && (
           <path d={`M${f1(seg.p3.x - cut.x)} ${f1(seg.p3.y - cut.y)}L${f1(seg.p3.x + cut.x)} ${f1(seg.p3.y + cut.y)}`} stroke="#e6dcc0" strokeWidth={Math.max(1.4, rTip * 0.7)} strokeLinecap="round" />
         )}
-        {isLast && (vine.active || segs.length < vine.nodeIds.length) && (
-          // the growing tip: a furled spear of the next leaf
+        {dormant && (
           <path
-            d={ribbonPath(
-              [0, 0.35, 0.7, 1].map((t) => add(seg.p3, fromAngle(seg.heading + 0.12 * t, tipLen * t))),
-              [rTip, rTip * 0.95, rTip * 0.6, 0.15],
-              f1,
+            d={smoothRibbon(
+              [0, 0.4, 0.75, 1].map((t) => add(seg.p3, fromAngle(seg.heading + 0.18 * nodeSide * t, budLen * t))),
+              [rTip, rTip * 0.9, rTip * 0.58, 0.12],
+            )}
+            fill={body}
+            stroke={edge}
+            strokeOpacity={0.7}
+            strokeWidth={0.5}
+            strokeLinejoin="round"
+          />
+        )}
+        {growingTip && (
+          // the growing tip: a furled spear of the next leaf, leaning a little to one side
+          <path
+            d={smoothRibbon(
+              [0, 0.2, 0.42, 0.66, 0.86, 1].map((t) => add(seg.p3, fromAngle(seg.heading + 0.22 * nodeSide * t * t, tipLen * t))),
+              [rTip, rTip * 1.02, rTip * 0.92, rTip * 0.66, rTip * 0.34, 0.12],
             )}
             fill={young}
             stroke={darken(young, 0.35)}
@@ -589,18 +683,20 @@ export const PotView = memo(function PotView({ plant, uid, scene, look = DEFAULT
     const y = -r.next() * 5;
     strands += `M${f1(x)} ${f1(y)}q${f1(r.spread() * 4)} ${f1(-2 - r.next() * 3)} ${f1(r.spread() * 7)} ${f1(-1 - r.next() * 4)}`;
   }
-  // with the years, moss creeps over the rim and algae stains the wall below it
-  const creep: JSX.Element[] = [];
+  // With the years moss creeps over the rim: small ragged clumps that hug its top edge. (Nothing on the
+  // pot's face: flat ovals and smears there read as stickers and stains.)
   const mr = rngFor(plant.seed, 'pot-moss');
-  for (let i = 0; i < mossy * 9; i++) {
-    const x = mr.spread() * (half - 4);
-    const down = mr.next() * mr.next() * (5 + mossy * 7);
-    creep.push(<ellipse key={i} cx={f1(x)} cy={f1(1 + down)} rx={f1(2.4 + mr.next() * 3.6)} ry={f1(1.4 + mr.next() * 1.8)} fill={['#7d9450', '#93a660', '#6d8647', '#a3ad6c'][i % 4]} opacity={f2(0.75 - down * 0.02)} />);
-  }
-  let stains = '';
-  for (let i = 0; i < mossy * 3; i++) {
-    const x = mr.spread() * (half - 10);
-    stains += `M${f1(x)} ${rimH}q${f1(mr.spread() * 3)} ${f1(8 + mr.next() * 14)} ${f1(mr.spread() * 4)} ${f1(16 + mr.next() * 26)}`;
+  const clumps = ['', '', ''];
+  for (let i = 0; i < mossy * 8; i++) {
+    const x = mr.spread() * (half - 5);
+    const y = -0.6 + mr.next() * mr.next() * (3 + mossy * 1.6);
+    const size = 0.9 + mr.next() * 1.2;
+    const lobes = 3 + Math.floor(mr.next() * 4);
+    for (let l = 0; l < lobes; l++) {
+      const a = mr.next() * 6.28;
+      const d = size * (0.3 + mr.next() * 0.9);
+      clumps[i % 3] += ovalPath({ x: x + Math.cos(a) * d * 1.5, y: y + Math.sin(a) * d * 0.55 }, size * (0.5 + mr.next() * 0.6), size * (0.35 + mr.next() * 0.4), mr.next() * 3.14);
+    }
   }
   return (
     <g data-kind="pot">
@@ -674,8 +770,12 @@ export const PotView = memo(function PotView({ plant, uid, scene, look = DEFAULT
       <rect x={-half} y={0} width={w} height={rimH} rx={3.5} fill={`url(#${uid}-pot)`} stroke="#5f4030" strokeWidth={0.8} />
       <rect x={-half + 2} y={1.4} width={w - 4} height={2.4} rx={1.2} fill="#f6dcc4" opacity={0.42} />
       <rect x={-half + 2} y={rimH - 3.4} width={w - 4} height={2.6} rx={1.2} fill="#3a2217" opacity={0.2} />
-      {stains && <path d={stains} fill="none" stroke="#6f8a4c" strokeOpacity={0.22} strokeWidth={3.2} strokeLinecap="round" />}
-      {creep}
+      {mossy > 0 && (
+        <g>
+          <path d={clumps.join('')} fill="#3f4a2a" opacity={0.3} transform="translate(0.3 0.6)" />
+          {clumps.map((d, i) => d && <path key={i} d={d} fill={['#7d9450', '#93a660', '#6d8647'][i]} />)}
+        </g>
+      )}
     </g>
   );
 });

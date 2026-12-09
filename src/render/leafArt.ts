@@ -5,6 +5,7 @@ import { f1, polyPath, ribbonPath, smoothPath, smoothstep } from '../engine/geom
 import type { LeafLocalGeom } from '../engine/leafShape';
 import { hashString, rngFor } from '../engine/rng';
 import type { Genome, Leaf, Vec } from '../engine/types';
+import { bow, signed } from './organic';
 
 /** Renderer-agnostic drawing instructions for one leaf, in the leaf's local frame. */
 export interface LeafArt {
@@ -65,6 +66,21 @@ export function leafColors(genome: Genome, leaf: Leaf, age: number, look: Look =
 
 export function buildLeafArt(geom: LeafLocalGeom, leaf: Leaf, colors: LeafArt['colors'], tipHalfWidth = 0.3, stemR = 0, wear = 0): LeafArt {
   const n = geom.mid.length;
+  // No real midrib is ruled either: the whole blade is carried a little to one side and back along its length.
+  // The shift is zero at the base and at the tip, with zero slope at both, so the leaf still leaves the stem
+  // where it did and the tendril still starts at the same point, heading the same way.
+  {
+    const len = Math.hypot(geom.mid[n - 1].x - geom.mid[0].x, geom.mid[n - 1].y - geom.mid[0].y);
+    const a1 = len * 0.022 * signed(leaf.id, 'bow');
+    const a2 = len * 0.02 * signed(leaf.id, 'ess');
+    const shift = (pts: Vec[]): Vec[] =>
+      pts.map((p, i) => {
+        const u = geom.us[i];
+        const o = bow(u) * (a1 + a2 * Math.sin(2 * Math.PI * u));
+        return { x: p.x + geom.nrm[i].x * o, y: p.y + geom.nrm[i].y * o };
+      });
+    geom = { ...geom, mid: shift(geom.mid), near: shift(geom.near), far: shift(geom.far) };
+  }
   // No real leaf has a ruled edge: each margin undulates a little in its own way, more so with age,
   // and now and then something has taken a bite out of it.
   const r = rngFor(0, leaf.id, 'art');
@@ -153,16 +169,19 @@ export function buildLeafArt(geom: LeafLocalGeom, leaf: Leaf, colors: LeafArt['c
     veins += smoothPath(along(frac, leaf.faceNear, 1), false, f1);
     if (leaf.faceFar > 0.4) veins += smoothPath(along(frac, leaf.faceFar, -1), false, f1);
   }
-  // ...crossed by fine oblique veins.
+  // ...and fine side veins that leave the midrib at a slant and sweep forward to run with the margin.
+  // (Drawn as straight pale strokes they read as scratches on glass.)
   let sideVeins = '';
-  for (let i = 2; i < n - 3; i += 2) {
+  const sweep = (side: Vec[], i: number): string => {
+    const j = Math.min(n - 2, i + 3);
     const m = geom.mid[i];
-    const a = geom.near[i + 2];
-    sideVeins += `M${f1(m.x)} ${f1(m.y)}L${f1(m.x + (a.x - m.x) * 0.9)} ${f1(m.y + (a.y - m.y) * 0.9)}`;
-    if (leaf.faceFar > 0.4) {
-      const b = geom.far[i + 2];
-      sideVeins += `M${f1(m.x)} ${f1(m.y)}L${f1(m.x + (b.x - m.x) * 0.9)} ${f1(m.y + (b.y - m.y) * 0.9)}`;
-    }
+    const c = { x: geom.mid[i + 1].x + (side[i + 1].x - geom.mid[i + 1].x) * 0.62, y: geom.mid[i + 1].y + (side[i + 1].y - geom.mid[i + 1].y) * 0.62 };
+    const e = { x: geom.mid[j].x + (side[j].x - geom.mid[j].x) * 0.84, y: geom.mid[j].y + (side[j].y - geom.mid[j].y) * 0.84 };
+    return `M${f1(m.x)} ${f1(m.y)}Q${f1(c.x)} ${f1(c.y)} ${f1(e.x)} ${f1(e.y)}`;
+  };
+  for (let i = 2; i < n - 3; i += 2) {
+    sideVeins += sweep(geom.near, i);
+    if (leaf.faceFar > 0.4) sideVeins += sweep(geom.far, i);
   }
   const blob = (c: Vec, rx: number, ry: number): string => `M${f1(c.x - rx)} ${f1(c.y)}a${f1(rx)} ${f1(ry)} 0 1 0 ${f1(rx * 2)} 0a${f1(rx)} ${f1(ry)} 0 1 0 ${f1(-rx * 2)} 0Z`;
   const onBlade = (u: number, v: number): Vec => {

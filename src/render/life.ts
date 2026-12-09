@@ -131,9 +131,8 @@ export class Life {
   }
 
   /** `t` seconds. `view` is the visible world rectangle and zoom, used only to judge how loud a fly is. */
-  step(t: number, plant: Plant, clock: number, wind: number, view: { cx: number; cy: number; k: number }, events: LifeEvents): number {
+  step(t: number, plant: Plant, clock: number, wind: number, view: { cx: number; cy: number; k: number }, events: LifeEvents, ground = plant.scene.groundY): number {
     this.survey(plant, clock, t);
-    const ground = plant.scene.groundY;
 
     // dust: slow drift, a slow twinkle
     for (const m of this.motes) {
@@ -149,6 +148,8 @@ export class Life {
     // flies: loiter round one mouth, then cross to another
     let loud = 0;
     const want = Math.min(FLIES, Math.ceil(this.mouths.length / 4));
+    // a fly is three units long: from far away it is a black speck in mid-air, like dirt on the screen
+    const seen = Math.max(0, Math.min(1, (view.k - 0.9) / 0.6));
     this.flies.forEach((f, i) => {
       if (i >= want) {
         f.g.setAttribute('opacity', '0');
@@ -172,7 +173,7 @@ export class Life {
       f.x = x;
       f.y = y;
       f.g.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${((heading * 180) / Math.PI).toFixed(0)})`);
-      f.g.setAttribute('opacity', '0.9');
+      f.g.setAttribute('opacity', (0.9 * seen).toFixed(2));
       const beat = settle >= 1 ? 0.5 : 0.35 + 0.65 * Math.abs(Math.sin(t * 60 + i));
       for (const w of f.wings) w.setAttribute('ry', (0.9 * beat).toFixed(2));
       if (settle < 1) {

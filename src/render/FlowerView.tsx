@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { depthTint, mix } from '../engine/color';
-import { f1, f2, fromAngle, ribbonPath, smoothstep } from '../engine/geometry';
+import { f1, f2, fromAngle, ribbonOutline, smoothPath, smoothstep } from '../engine/geometry';
 import { nodePoseAt } from '../engine/pose';
 import type { Flower, Plant, Vec } from '../engine/types';
 import { DEFAULT_LOOK } from './look';
@@ -59,6 +59,14 @@ export const FlowerView = memo(function FlowerView({ plant, flower: f, clockKey,
   const heart = depthTint(mix(f.sex === 'male' ? '#e6c84c' : '#9bb05a', '#6b5636', wither), f.depth, look.haze);
   const n = pts.length;
   const widths = pts.map((_, i) => 2.1 - 1.5 * (i / (n - 1)));
+  // the stalk grows out of the stem: a rounded foot instead of a cut end, and smooth sides
+  const fdx = pts[0].x - pts[1].x;
+  const fdy = pts[0].y - pts[1].y;
+  const fl = Math.hypot(fdx, fdy) || 1;
+  const foot = [75, 50, 25].map((deg) => (deg * Math.PI) / 180);
+  const stalkPts = foot.map((h) => ({ x: pts[0].x + (fdx / fl) * widths[0] * Math.sin(h), y: pts[0].y + (fdy / fl) * widths[0] * Math.sin(h) })).concat(pts);
+  const stalkW = foot.map((h) => widths[0] * Math.cos(h)).concat(widths);
+  const stalk = smoothPath(ribbonOutline(stalkPts, stalkW), true, f1);
   let stems = '';
   let tepals = '';
   let hearts = '';
@@ -86,7 +94,9 @@ export const FlowerView = memo(function FlowerView({ plant, flower: f, clockKey,
     const out = dir + side * (1.15 + jitter);
     const ped = (5.2 - 2 * frac) * size;
     const q = { x: p.x + Math.cos(out) * ped, y: p.y + Math.sin(out) * ped };
-    stems += `M${f1(p.x)} ${f1(p.y)}L${f1(q.x)} ${f1(q.y)}`;
+    // each little stalk curves up and out from the spike
+    const pc = { x: p.x + Math.cos(dir + side * 0.5) * ped * 0.55, y: p.y + Math.sin(dir + side * 0.5) * ped * 0.55 };
+    stems += `M${f1(p.x)} ${f1(p.y)}Q${f1(pc.x)} ${f1(pc.y)} ${f1(q.x)} ${f1(q.y)}`;
     // opening runs up the spike over about eight plastochrons
     const open = smoothstep(0, 1.6, age - 5 - frac * 8) * (1 - 0.55 * wither);
     if (open < 0.08) {
@@ -103,7 +113,7 @@ export const FlowerView = memo(function FlowerView({ plant, flower: f, clockKey,
   return (
     <g data-oid={f.id} data-kind="flower" data-anim={`flower:${f.id}`} opacity={fade < 1 ? f2(fade) : undefined}>
       <path d={stems} fill="none" stroke={stalkCol} strokeWidth={0.55} strokeLinecap="round" />
-      <path d={ribbonPath(pts, widths, f1)} fill={stalkCol} stroke={mix(stalkCol, '#1f2616', 0.45)} strokeWidth={0.3} strokeLinejoin="round" />
+      <path d={stalk} fill={stalkCol} stroke={mix(stalkCol, '#1f2616', 0.45)} strokeWidth={0.3} strokeLinejoin="round" />
       {buds && <path d={buds} fill={mix(tepal, stalkCol, 0.45)} stroke={mix(tepal, '#1f1a14', 0.4)} strokeWidth={0.2} />}
       {tepals && <path d={tepals} fill={tepal} stroke={mix(tepal, '#1f1a14', 0.45)} strokeWidth={0.2} />}
       {hearts && <path d={hearts} fill={heart} />}

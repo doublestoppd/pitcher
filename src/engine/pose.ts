@@ -77,12 +77,18 @@ export interface ChainPose {
 
 const TENDRIL_SAMPLES = 32;
 
-/** Sampled centreline of a tendril between its two anchors. */
-export function tendrilPoints(t: Tendril, p0: Vec, tipAngle: number, p3: Vec, endDir: Vec, samples = TENDRIL_SAMPLES): Vec[] {
+/** The cubic a tendril follows between its two anchors (the renderer draws from the same curve). */
+export function tendrilCurve(t: Tendril, p0: Vec, tipAngle: number, p3: Vec, endDir: Vec): { c1: Vec; c2: Vec; chord: number } {
   const chord = dist(p0, p3);
   const d0 = fromAngle(tipAngle); // leaves the leaf tip along the midrib, then gravity takes over
   const c1 = add(add(p0, mul(d0, t.h0 * chord)), { x: 0, y: t.sag * chord });
   const c2 = add(p3, mul(endDir, -t.h1 * chord));
+  return { c1, c2, chord };
+}
+
+/** Sampled centreline of a tendril between its two anchors. */
+export function tendrilPoints(t: Tendril, p0: Vec, tipAngle: number, p3: Vec, endDir: Vec, samples = TENDRIL_SAMPLES): Vec[] {
+  const { c1, c2, chord } = tendrilCurve(t, p0, tipAngle, p3, endDir);
   const pts: Vec[] = [];
   let coilT: Vec | null = null;
   let coilN: Vec | null = null;
