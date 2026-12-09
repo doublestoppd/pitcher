@@ -696,11 +696,10 @@ const StandView = memo(function StandView({ sup, foot, tier, fromLeft }: { sup: 
   const back = rods.map((q) => `M${f1(x + q.dx)} ${f1(tier)}V${f1(-q.top)}`).join('');
   const l = x - w / 2;
   const r = x + w / 2;
-  // tiers: the pot's, then open ones about every 150 units down to the floor
+  // tiers: the pot's, then two open ones 150 apart (the same on every stand; fewer only where an old plant's floor is nearer)
   const drop = Math.max(0, foot - tier);
-  const n = Math.max(0, Math.round(drop / 150) - 1);
   const tiers = [tier + 4];
-  for (let i = 1; i <= n; i++) tiers.push(tier + 4 + ((drop - 4) * i) / (n + 1));
+  for (let i = 1; i <= 2; i++) if (i * 150 + 60 < drop) tiers.push(tier + 4 + i * 150);
   let frame = `M${f1(l)} ${f1(foot)}V${f1(-spring)}A${f1(w / 2)} ${f1(h - spring)} 0 0 1 ${f1(r)} ${f1(-spring)}V${f1(foot)}`;
   for (const y of bars) frame += `M${f1(l)} ${f1(-y)}H${f1(r)}`;
   let planks = '';

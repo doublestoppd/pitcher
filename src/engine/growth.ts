@@ -8,7 +8,7 @@ import { HABIT_TRAITS, refreshGrips, solveExtension } from './solver';
 import type { SolveDebug } from './solver';
 import { getIndex, invalidateIndex, stemCircles } from './spatial';
 import { DATA_FORMAT_VERSION, GROWTH_ALGORITHM_VERSION, PEDESTAL_HEIGHT } from './types';
-import { SHELF_WIDTH } from './supports';
+import { SHELF_HEIGHT, SHELF_WIDTH } from './supports';
 import type { Genome, GrowthEvent, Plant, PlantStage, SolverConfig, Support, SupportKind, Vine } from './types';
 
 /**
@@ -22,19 +22,15 @@ import type { Genome, GrowthEvent, Plant, PlantStage, SolverConfig, Support, Sup
 
 const UP = -Math.PI / 2;
 
-const stand = (height: number): Support => ({ id: 's0', kind: 'shelf', x: 0, height, width: Math.max(SHELF_WIDTH, Math.round(height * 0.05) * 10) });
-
 function sceneFor(genome: Genome): Plant['scene'] {
   const potHeight = 88;
   return {
     potWidth: 118,
     potHeight,
     // every pot stands on a pedestal; trailing plants on a tall one so vines have room to hang
-    groundY: genome.habit === 'trailing' ? potHeight + 560 : potHeight + PEDESTAL_HEIGHT,
-    // every pot sits in a wrought-iron stand: a low one, or for a climber one about three quarters as tall as
-    // the main vine will get
-    // (a tall stand is wider too, or it is a tower)
-    supports: [stand(genome.habit === 'climbing' ? Math.round(genome.vineLength * genome.internodeLength * HABIT_TRAITS.climbing.internode * 0.72) : 240)],
+    groundY: potHeight + PEDESTAL_HEIGHT,
+    // every pot sits in the same wrought-iron stand
+    supports: [{ id: 's0', kind: 'shelf', x: 0, height: SHELF_HEIGHT, width: SHELF_WIDTH }],
   };
 }
 

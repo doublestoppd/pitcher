@@ -53,7 +53,7 @@ const FAR_MAX_SCALE = 2.2;
 /** The room's size, as a scale of its artwork (1600 by 1000): the smallest that held the full-grown plants tried on a phone. A larger one made the plant look lost in it. */
 const ROOM_SCALE = Math.pow(1.3, 4);
 /** How far out the camera may go, as a share of the zoom that frames the whole plant. */
-const ZOOM_OUT = 0.8;
+const ZOOM_OUT = 0.9;
 
 interface Props {
   plant: Plant;
@@ -388,9 +388,10 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
         farSettle.current = window.setTimeout(() => {
           commit(want);
           const now = cam.current;
-          far.style.transform = `translate(${(now.x + roomRef.current.x0 * now.k).toFixed(2)}px, ${(now.y + roomRef.current.y0 * now.k).toFixed(2)}px) scale(${((now.k * roomRef.current.scale) / want).toFixed(5)})`;
+          far.style.transform = `translate(${(now.x - (ROOM_W / 2) * roomRef.current.scale * now.k).toFixed(2)}px, ${(now.y + roomRef.current.y0 * now.k).toFixed(2)}px) scale(${((now.k * roomRef.current.scale) / want).toFixed(5)})`;
         }, 220);
-      far.style.transform = `translate(${(c.x + r.x0 * c.k).toFixed(2)}px, ${(c.y + r.y0 * c.k).toFixed(2)}px) scale(${(target / farScale.current).toFixed(5)})`;
+      // (the artwork's middle stands on the pot's line: in a walled room its middle window is the one between the side walls)
+      far.style.transform = `translate(${(c.x - (ROOM_W / 2) * r.scale * c.k).toFixed(2)}px, ${(c.y + r.y0 * c.k).toFixed(2)}px) scale(${(target / farScale.current).toFixed(5)})`;
     }
     syncView();
   };

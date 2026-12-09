@@ -51,7 +51,7 @@ export interface Room {
  * side of it, and no more. The artwork is three windows wide, and a room that wide round one plant looked empty;
  * the side walls now stand at the edges of the middle bay and hide the rest.
  */
-export const ROOM_BAY = 290;
+export const ROOM_BAY = 276; // (the neighbouring windows' sills end 278 from the middle)
 export const roomAt = (scale: number, floor: number, walled = false): Room => {
   const half = (walled ? ROOM_BAY : W / 2) * scale;
   return { scale, x0: -half, x1: half, y0: floor - ROOM_FLOOR * scale, floor, y1: floor + ROOM_FLOOR * scale };

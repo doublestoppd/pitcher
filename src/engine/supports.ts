@@ -13,6 +13,8 @@ export const SUPPORT_REACH = 85;
 
 /** Default distance between a stand's uprights: nearly three pots wide (at 190 it looked like a ladder). */
 export const SHELF_WIDTH = 330;
+/** How far every stand rises above the soil line. The stand is one size for every plant. */
+export const SHELF_HEIGHT = 420;
 
 /** Where a stand's parts are (the soil line is y = 0, up is negative y): the top of its uprights, where the arch springs, and the heights of its cross bars. */
 export function shelfShape(s: Support): { h: number; w: number; spring: number; bars: number[]; rods: Array<{ dx: number; top: number }> } {

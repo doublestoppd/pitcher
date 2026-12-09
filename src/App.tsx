@@ -1100,36 +1100,6 @@ export function App() {
               <Note kind="info">Candidate overlays show the most recent growth event. Debug overlays are drawn at rest pose.</Note>
             </Section>
 
-            <Section title="Stand" hint="future growth">
-              {plant.scene.supports.map((s) => (
-                <div key={s.id} className="support">
-                  <Slider
-                    label="Height"
-                    min={60}
-                    max={2600}
-                    step={10}
-                    value={s.height}
-                    onChange={(v) => {
-                      updateSupport(plantRef.current, s.id, { height: v });
-                      touch();
-                    }}
-                  />
-                  <Slider
-                    label="Width"
-                    min={Math.ceil((plant.scene.potWidth + 30) / 10) * 10}
-                    max={600}
-                    step={10}
-                    value={s.width}
-                    onChange={(v) => {
-                      updateSupport(plantRef.current, s.id, { width: v });
-                      touch();
-                    }}
-                  />
-                </div>
-              ))}
-              <Note kind="future">The pot sits in a wrought-iron stand, and its ironwork above the pot is the plant's support: a growing tip that comes within reach of a bar follows it, and a free tendril winds round one. Stems that already exist never move.</Note>
-            </Section>
-
             <Section title="Inspector" open>
               {cut && (
                 <div className="prune">

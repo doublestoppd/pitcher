@@ -133,7 +133,7 @@ describe('supports', () => {
 });
 
 describe('save migration', () => {
-  it('gives a plant saved with stakes, trellises or arches the one stand instead, without moving it', () => {
+  it('gives a plant saved with stakes, trellises or arches the one fixed stand instead, without moving it', () => {
     const p = growPlantTo(8, 40, DEFAULT_SOLVER, { habit: 'climbing' });
     const file = JSON.parse(serializePlant(p, DEFAULT_SOLVER));
     file.plant.scene.supports = [
@@ -142,7 +142,7 @@ describe('save migration', () => {
       { id: 's2', kind: 'arch', x: -200, height: 500, width: 420 },
     ];
     const loaded = deserializePlant(JSON.stringify(file)).plant;
-    expect(loaded.scene.supports).toEqual([{ id: 's0', kind: 'shelf', x: 0, height: 900, width: 330 }]);
+    expect(loaded.scene.supports).toEqual([{ id: 's0', kind: 'shelf', x: 0, height: 420, width: 330 }]);
     expect(JSON.stringify([loaded.nodes, loaded.leaves, loaded.pitchers])).toBe(JSON.stringify([p.nodes, p.leaves, p.pitchers]));
     // no tendril is left holding a bar that is not there
     for (const t of Object.values(loaded.tendrils)) if (t.grip) expect(nearestSupport(loaded.scene, t.grip, 1.5)).not.toBeNull();

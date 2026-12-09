@@ -1,13 +1,13 @@
 import { DATA_FORMAT_VERSION, DEFAULT_SOLVER } from './types';
 import { sizeLimitsFor } from './genome';
 import { rngFor } from './rng';
-import { LEAF_LIFESPAN, PITCHER_LIFESPAN } from './types';
+import { LEAF_LIFESPAN, PEDESTAL_HEIGHT, PITCHER_LIFESPAN } from './types';
 import type { Plant, SolverConfig } from './types';
 import { reviveCare } from './care';
 import type { Care } from './care';
 import { trimHistory } from './growth';
 import { refreshGrips } from './solver';
-import { SHELF_WIDTH } from './supports';
+import { SHELF_HEIGHT, SHELF_WIDTH } from './supports';
 
 /** Versioned save file. The plant itself is plain JSON. */
 export interface SaveFile {
@@ -33,19 +33,15 @@ export function serializePlant(plant: Plant, solver: SolverConfig): string {
 
 /**
  * Stakes, trellis panels and arches are gone: the pot now sits in one wrought-iron stand, which is the support.
- * A plant saved with any of the old ones gets a stand as tall as the tallest of them. Its stems stay where they
+ * The stand is one size, so a plant saved with any of the old ones, or with a stand of another size, gets that one. Its stems stay where they
  * grew; a tendril that held a rail that is no longer there lets go.
  */
 function toShelf(p: Plant): void {
-  const old = p.scene.supports as Array<{ kind: string; height: number }>;
-  if (old.every((s) => s.kind === 'shelf')) {
-    // the first stands were 190 wide; they are widened with the rest
-    const narrow = p.scene.supports.filter((s) => s.width === 190);
-    for (const s of narrow) s.width = SHELF_WIDTH;
-    if (narrow.length) refreshGrips(p);
-    return;
-  }
-  p.scene.supports = [{ id: 's0', kind: 'shelf', x: 0, height: Math.max(240, ...old.map((s) => s.height)), width: SHELF_WIDTH }];
+  // an older plant stood on a shorter pedestal or straight on the table: the stand needs its legs (the floor only moves away)
+  p.scene.groundY = Math.max(p.scene.groundY, p.scene.potHeight + PEDESTAL_HEIGHT);
+  const s = p.scene.supports;
+  if (s.length === 1 && s[0].kind === 'shelf' && s[0].x === 0 && s[0].height === SHELF_HEIGHT && s[0].width === SHELF_WIDTH) return;
+  p.scene.supports = [{ id: 's0', kind: 'shelf', x: 0, height: SHELF_HEIGHT, width: SHELF_WIDTH }];
   refreshGrips(p);
 }
 
