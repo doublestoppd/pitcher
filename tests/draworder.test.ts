@@ -154,8 +154,7 @@ describe('draw order', () => {
     expect(after.stemOverPitcher).toBe(0);
     expect(after.stemOverBlade).toBeLessThan(before.stemOverBlade * 0.02);
     expect(after.cut).toBeLessThan(before.cut * 0.02);
-    // (a quarter before the iron stand replaced the stake and trellis; these plants now leave 38 of 141)
-    expect(after.sprouting).toBeLessThan(before.sprouting * 0.3);
+    expect(after.sprouting).toBeLessThan(before.sprouting * 0.25);
     // the strong decisions are never given up
     expect(given.attachment).toBe(0);
     expect(given.reading).toBe(0);

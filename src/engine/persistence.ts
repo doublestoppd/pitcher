@@ -38,7 +38,13 @@ export function serializePlant(plant: Plant, solver: SolverConfig): string {
  */
 function toShelf(p: Plant): void {
   const old = p.scene.supports as Array<{ kind: string; height: number }>;
-  if (old.every((s) => s.kind === 'shelf')) return;
+  if (old.every((s) => s.kind === 'shelf')) {
+    // the first stands were 190 wide; they are widened with the rest
+    const narrow = p.scene.supports.filter((s) => s.width === 190);
+    for (const s of narrow) s.width = SHELF_WIDTH;
+    if (narrow.length) refreshGrips(p);
+    return;
+  }
   p.scene.supports = [{ id: 's0', kind: 'shelf', x: 0, height: Math.max(240, ...old.map((s) => s.height)), width: SHELF_WIDTH }];
   refreshGrips(p);
 }

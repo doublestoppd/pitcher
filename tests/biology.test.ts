@@ -19,8 +19,13 @@ describe('light', () => {
     let leftLeaf = 0;
     let rightLeaf = 0;
     for (const seed of [2, 5, 9, 12, 17, 23]) {
-      const a = grow(seed, 40, { habit: 'upright' }, (p) => (p.scene.light = -60));
-      const b = grow(seed, 40, { habit: 'upright' }, (p) => (p.scene.light = 60));
+      // without the stand: a stem that takes hold of one of its rods follows the rod, not the light
+      const bare = (p: Plant, light: number): void => {
+        for (const s of [...p.scene.supports]) removeSupport(p, s.id);
+        p.scene.light = light;
+      };
+      const a = grow(seed, 40, { habit: 'upright' }, (p) => bare(p, -60));
+      const b = grow(seed, 40, { habit: 'upright' }, (p) => bare(p, 60));
       const top = (p: Plant): number => p.nodes[p.vines.v0.nodeIds[p.vines.v0.nodeIds.length - 1]].pos.x;
       const lean = (p: Plant): number => Object.values(p.leaves).reduce((s, l) => s + Math.cos(l.angle), 0) / Object.keys(p.leaves).length;
       leftX += top(a);

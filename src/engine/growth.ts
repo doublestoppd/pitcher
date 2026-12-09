@@ -22,6 +22,8 @@ import type { Genome, GrowthEvent, Plant, PlantStage, SolverConfig, Support, Sup
 
 const UP = -Math.PI / 2;
 
+const stand = (height: number): Support => ({ id: 's0', kind: 'shelf', x: 0, height, width: Math.max(SHELF_WIDTH, Math.round(height * 0.05) * 10) });
+
 function sceneFor(genome: Genome): Plant['scene'] {
   const potHeight = 88;
   return {
@@ -31,7 +33,8 @@ function sceneFor(genome: Genome): Plant['scene'] {
     groundY: genome.habit === 'trailing' ? potHeight + 560 : potHeight + PEDESTAL_HEIGHT,
     // every pot sits in a wrought-iron stand: a low one, or for a climber one about three quarters as tall as
     // the main vine will get
-    supports: [{ id: 's0', kind: 'shelf', x: 0, height: genome.habit === 'climbing' ? Math.round(genome.vineLength * genome.internodeLength * HABIT_TRAITS.climbing.internode * 0.72) : 240, width: SHELF_WIDTH }],
+    // (a tall stand is wider too, or it is a tower)
+    supports: [stand(genome.habit === 'climbing' ? Math.round(genome.vineLength * genome.internodeLength * HABIT_TRAITS.climbing.internode * 0.72) : 240)],
   };
 }
 

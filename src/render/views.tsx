@@ -685,13 +685,15 @@ function volute(x: number, y: number, r0: number, sx: number, sy: number, turns 
 
 /**
  * The wrought-iron stand the pot sits in. Above the soil it is exactly the bars of `supportRails` (uprights,
- * cross bars, arch): those are what the plant climbs. Below, the uprights run on down to the floor
+ * rods, cross bars, arch): those are what the plant climbs. Below, the uprights run on down to the floor
  * as legs and carry the tiers: the one the pot stands on and open ones under it. Scrolls, aprons and the finial
  * are ornament only.
  */
 const StandView = memo(function StandView({ sup, foot, tier, fromLeft }: { sup: Plant['scene']['supports'][number]; foot: number; tier: number; fromLeft: boolean }) {
-  const { h, w, spring, bars } = shelfShape(sup);
+  const { h, w, spring, bars, rods } = shelfShape(sup);
   const x = sup.x;
+  // the rods of the back panel start at the pot's tier (behind the pot)
+  const back = rods.map((q) => `M${f1(x + q.dx)} ${f1(tier)}V${f1(-q.top)}`).join('');
   const l = x - w / 2;
   const r = x + w / 2;
   // tiers: the pot's, then open ones about every 150 units down to the floor
@@ -741,6 +743,7 @@ const StandView = memo(function StandView({ sup, foot, tier, fromLeft }: { sup: 
   return (
     <g data-support={sup.id} fill="none" strokeLinecap="round" strokeLinejoin="round">
       <path d={fine} stroke={IRON} strokeWidth={2.3} />
+      <path d={back} stroke={IRON} strokeWidth={3} />
       <path d={frame} stroke={IRON} strokeWidth={4.2} />
       <path d={planks} stroke={IRON} strokeWidth={5} />
       <path d={frame} stroke={IRON_LIT} strokeWidth={1.1} transform={`translate(${lit} 0)`} />

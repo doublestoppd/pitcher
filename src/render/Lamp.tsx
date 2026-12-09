@@ -6,7 +6,9 @@ import { memo } from 'react';
  * `y` is the height of the shade's lower edge. The scene keeps it clear of the plant's top
  * (see `lampHeight`), and the lamp glides to each new height.
  */
-export const LAMP_REACH = 62; // from the shade's lower edge up to the top of its fitting
+/** The fitting is drawn this many times its artwork: at 1 the shade was narrower than the pot and the lamp read as far away. */
+const LAMP_SIZE = 2.2;
+export const LAMP_REACH = 62 * LAMP_SIZE; // from the shade's lower edge up to the top of its fitting
 
 export const LampView = memo(function LampView({ uid, y, on, ceiling = null }: { uid: string; y: number; on: boolean; ceiling?: number | null }) {
   return (
@@ -29,16 +31,18 @@ export const LampView = memo(function LampView({ uid, y, on, ceiling = null }: {
       </defs>
       {/* the light it throws: a soft cone down over the plant and a glow round the bulb */}
       <g style={{ opacity: on ? 1 : 0, transition: 'opacity 2.5s ease' }}>
-        <path d="M-40 2L40 2L330 620L-330 620Z" fill={`url(#${uid}-beam)`} />
+        <path d="M-90 2L90 2L380 620L-380 620Z" fill={`url(#${uid}-beam)`} />
         <ellipse cx={0} cy={18} rx={210} ry={150} fill={`url(#${uid}-glow)`} />
       </g>
       {/* the cord runs up to the ceiling, where there is one */}
-      <path d={`M0 -58V${ceiling === null ? -30000 : (ceiling - y).toFixed(1)}`} stroke="#4b4638" strokeWidth={1.6} />
-      {ceiling !== null && <path d={`M-9 ${(ceiling - y).toFixed(1)}h18l-4 7h-10z`} fill="#4b4638" />}
+      <path d={`M0 ${-58 * LAMP_SIZE}V${ceiling === null ? -30000 : (ceiling - y).toFixed(1)}`} stroke="#4b4638" strokeWidth={3} />
+      {ceiling !== null && <path d={`M-18 ${(ceiling - y).toFixed(1)}h36l-8 14h-20z`} fill="#4b4638" />}
+      <g transform={`scale(${LAMP_SIZE})`}>
       <path d="M-5 -46Q-5 -60 0 -60Q5 -60 5 -46Z" fill="#3b3a30" />
       <path d="M-46 0C-45 -24 -30 -42 -8 -46L8 -46C30 -42 45 -24 46 0Z" fill={`url(#${uid}-lamp)`} stroke="#2c3329" strokeOpacity={0.6} strokeWidth={0.8} />
       <ellipse cx={0} cy={0} rx={46} ry={6.5} fill={on ? '#fff1b8' : '#6f6c5c'} stroke="#2c3329" strokeOpacity={0.5} strokeWidth={0.8} style={{ transition: 'fill 2.5s ease' }} />
       <circle cx={0} cy={3} r={8.5} fill={on ? '#fffbe6' : '#d9d3bd'} stroke={on ? '#f3d98a' : '#8d8873'} strokeWidth={0.8} style={{ transition: 'fill 2.5s ease' }} />
+      </g>
     </g>
   );
 });

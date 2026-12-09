@@ -8,7 +8,7 @@
  */
 
 export const DATA_FORMAT_VERSION = 4;
-export const GROWTH_ALGORITHM_VERSION = '0.12.0';
+export const GROWTH_ALGORITHM_VERSION = '0.13.0';
 
 /**
  * Game time: how many plastochrons pass in one day. A plant forms about 0.75 pitchers per plastochron while

@@ -142,7 +142,7 @@ describe('save migration', () => {
       { id: 's2', kind: 'arch', x: -200, height: 500, width: 420 },
     ];
     const loaded = deserializePlant(JSON.stringify(file)).plant;
-    expect(loaded.scene.supports).toEqual([{ id: 's0', kind: 'shelf', x: 0, height: 900, width: 190 }]);
+    expect(loaded.scene.supports).toEqual([{ id: 's0', kind: 'shelf', x: 0, height: 900, width: 330 }]);
     expect(JSON.stringify([loaded.nodes, loaded.leaves, loaded.pitchers])).toBe(JSON.stringify([p.nodes, p.leaves, p.pitchers]));
     // no tendril is left holding a bar that is not there
     for (const t of Object.values(loaded.tendrils)) if (t.grip) expect(nearestSupport(loaded.scene, t.grip, 1.5)).not.toBeNull();
