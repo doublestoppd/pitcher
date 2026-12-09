@@ -68,6 +68,21 @@ export class Life {
   private tips: Vec[] = [];
   private mouthsAt = -1;
   private plantKey = '';
+  private motesAt = -1;
+  private written = new Map<Element, Record<string, string>>();
+
+  /**
+   * Write an attribute, but only when its value has changed. Most of what is here moves too slowly to change
+   * on every frame, and a frame in which nothing is written costs the browser nothing: any write at all has
+   * it go over the layer again.
+   */
+  private put(el: Element, name: string, value: string): void {
+    let was = this.written.get(el);
+    if (!was) this.written.set(el, (was = {}));
+    if (was[name] === value) return;
+    was[name] = value;
+    el.setAttribute(name, value);
+  }
 
   constructor(private root: SVGGElement) {
     const make = <K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>, parent: Element = root): SVGElementTagNameMap[K] => {
@@ -95,6 +110,7 @@ export class Life {
 
   dispose(): void {
     while (this.root.firstChild) this.root.removeChild(this.root.firstChild);
+    this.written.clear();
   }
 
   /** Mouths of open, living pitchers and the low points drops fall from. Refreshed every few seconds. */
@@ -134,15 +150,21 @@ export class Life {
   step(t: number, plant: Plant, clock: number, wind: number, view: { cx: number; cy: number; k: number }, events: LifeEvents, ground = plant.scene.groundY): number {
     this.survey(plant, clock, t);
 
-    // dust: slow drift, a slow twinkle
-    for (const m of this.motes) {
-      const x = m.x + Math.sin(t * 0.11 + m.phase) * 40 + t * 2 * wind;
-      const span = 1400;
-      const wx = ((((x - m.x + span / 2) % span) + span) % span) - span / 2 + m.x;
-      m.el.setAttribute('cx', wx.toFixed(1));
-      m.el.setAttribute('cy', (m.y + Math.sin(t * 0.17 + m.phase * 2) * 26).toFixed(1));
-      m.el.setAttribute('r', m.r.toFixed(2));
-      m.el.setAttribute('opacity', (0.22 + 0.22 * Math.sin(t * 0.5 + m.phase * 3)).toFixed(2));
+    // dust: slow drift, a slow twinkle. A mote crosses at most some seven units a second, which from far away is
+    // a fraction of a pixel a frame: the motes are moved together, as often as it takes for the fastest to have
+    // gone about a third of a pixel (every frame close up, ten times a second with the whole plant in view).
+    const every = Math.min(0.1, 0.3 / (7 * Math.max(0.01, view.k)));
+    if (t - this.motesAt >= every - 0.004 || t < this.motesAt) {
+      this.motesAt = t;
+      for (const m of this.motes) {
+        const x = m.x + Math.sin(t * 0.11 + m.phase) * 40 + t * 2 * wind;
+        const span = 1400;
+        const wx = ((((x - m.x + span / 2) % span) + span) % span) - span / 2 + m.x;
+        this.put(m.el, 'cx', wx.toFixed(1));
+        this.put(m.el, 'cy', (m.y + Math.sin(t * 0.17 + m.phase * 2) * 26).toFixed(1));
+        this.put(m.el, 'r', m.r.toFixed(2));
+        this.put(m.el, 'opacity', (0.22 + 0.22 * Math.sin(t * 0.5 + m.phase * 3)).toFixed(2));
+      }
     }
 
     // flies: loiter round one mouth, then cross to another
@@ -152,7 +174,7 @@ export class Life {
     const seen = Math.max(0, Math.min(1, (view.k - 0.9) / 0.6));
     this.flies.forEach((f, i) => {
       if (i >= want) {
-        f.g.setAttribute('opacity', '0');
+        this.put(f.g, 'opacity', '0');
         return;
       }
       if (t >= f.next) {
@@ -172,17 +194,21 @@ export class Life {
       const heading = Math.atan2(y - f.y, x - f.x);
       f.x = x;
       f.y = y;
-      f.g.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${((heading * 180) / Math.PI).toFixed(0)})`);
-      f.g.setAttribute('opacity', (0.9 * seen).toFixed(2));
-      const beat = settle >= 1 ? 0.5 : 0.35 + 0.65 * Math.abs(Math.sin(t * 60 + i));
-      for (const w of f.wings) w.setAttribute('ry', (0.9 * beat).toFixed(2));
+      this.put(f.g, 'opacity', (0.9 * seen).toFixed(2));
+      // (a fly too far away to be drawn is still flown, for its sound, but nothing of it is written)
+      if (seen > 0) {
+        this.put(f.g, 'transform', `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${((heading * 180) / Math.PI).toFixed(0)})`);
+        const beat = settle >= 1 ? 0.5 : 0.35 + 0.65 * Math.abs(Math.sin(t * 60 + i));
+        for (const w of f.wings) this.put(w, 'ry', (0.9 * beat).toFixed(2));
+      }
       if (settle < 1) {
         const d = Math.hypot(x - view.cx, y - view.cy) * view.k;
         loud = Math.max(loud, Math.max(0, 1 - d / 420) * Math.min(1, view.k / 3));
       }
     });
 
-    // drops: gather, fall, land
+    // drops: gather, fall, land (a bead swells by a unit over a second and a half: from far away its size is written in coarser steps)
+    const fine = view.k > 2 ? 2 : 1;
     for (const d of this.drops) {
       if (d.landed && t >= d.t0) {
         if (!this.tips.length) {
@@ -203,34 +229,34 @@ export class Life {
         // the ring left by the last drop fades out
         const since = t - (d.t0 - d.wait);
         if (since >= 0 && since < 0.45 && !d.quiet) {
-          d.ring.setAttribute('rx', (2 + since * 26).toFixed(1));
-          d.ring.setAttribute('ry', (0.6 + since * 6).toFixed(1));
-          d.ring.setAttribute('opacity', (0.6 * (1 - since / 0.45)).toFixed(2));
-        } else d.ring.setAttribute('opacity', '0');
+          this.put(d.ring, 'rx', (2 + since * 26).toFixed(1));
+          this.put(d.ring, 'ry', (0.6 + since * 6).toFixed(1));
+          this.put(d.ring, 'opacity', (0.6 * (1 - since / 0.45)).toFixed(2));
+        } else this.put(d.ring, 'opacity', '0');
         continue;
       }
       const age = t - d.t0;
       const form = 1.6;
       if (age < form) {
         const s = age / form;
-        d.bead.setAttribute('cx', d.src.x.toFixed(1));
-        d.bead.setAttribute('cy', (d.src.y + s * 1.2).toFixed(1));
-        d.bead.setAttribute('rx', (0.4 + s * 0.9).toFixed(2));
-        d.bead.setAttribute('ry', (0.4 + s * 1.4).toFixed(2));
-        d.bead.setAttribute('opacity', '0.85');
+        this.put(d.bead, 'cx', d.src.x.toFixed(1));
+        this.put(d.bead, 'cy', (d.src.y + s * 1.2).toFixed(1));
+        this.put(d.bead, 'rx', (0.4 + s * 0.9).toFixed(fine));
+        this.put(d.bead, 'ry', (0.4 + s * 1.4).toFixed(fine));
+        this.put(d.bead, 'opacity', '0.85');
         continue;
       }
       const fall = age - form;
       const y = d.src.y + 1.2 + 0.5 * 620 * fall * fall;
       if (y < d.floor) {
-        d.bead.setAttribute('cy', y.toFixed(1));
-        d.bead.setAttribute('ry', (1.8 + Math.min(2.2, fall * 5)).toFixed(2));
-        d.bead.setAttribute('rx', '1.1');
+        this.put(d.bead, 'cy', y.toFixed(1));
+        this.put(d.bead, 'ry', (1.8 + Math.min(2.2, fall * 5)).toFixed(2));
+        this.put(d.bead, 'rx', '1.1');
         continue;
       }
-      d.bead.setAttribute('opacity', '0');
-      d.ring.setAttribute('cx', d.src.x.toFixed(1));
-      d.ring.setAttribute('cy', (d.floor + 1).toFixed(1));
+      this.put(d.bead, 'opacity', '0');
+      this.put(d.ring, 'cx', d.src.x.toFixed(1));
+      this.put(d.ring, 'cy', (d.floor + 1).toFixed(1));
       d.landed = true;
       d.wait = 4 + this.rng.next() * 9;
       d.t0 = t + d.wait;

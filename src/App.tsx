@@ -217,9 +217,9 @@ export function App() {
     setSeedText(String(p.seed));
   }, []);
 
-  // a handle for scripted checks in the browser (dev builds only)
+  // a handle for scripted checks in the browser (dev builds, and builds made with --mode perf for measuring)
   useEffect(() => {
-    if (!import.meta.env.DEV) return;
+    if (!import.meta.env.DEV && import.meta.env.MODE !== 'perf') return;
     (window as unknown as { __lab: unknown }).__lab = {
       plant: () => plantRef.current,
       touch,

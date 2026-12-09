@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { forwardRef, useEffect, startTransition, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { PAPER } from '../engine/color';
 import { matToSvg, smoothstep } from '../engine/geometry';
@@ -9,7 +9,7 @@ import type { ChainPose, Sway } from '../engine/pose';
 import type { Mat } from '../engine/geometry';
 import type { SolveDebug } from '../engine/solver';
 import { getIndex, plantBounds } from '../engine/spatial';
-import { LEAF_DURATION, STEM_DURATION } from '../engine/types';
+import { LEAF_DURATION, PITCHER_DURATION, STEM_DURATION } from '../engine/types';
 import type { Leaf, Plant, Vec } from '../engine/types';
 import { FarBackdrop, ROOM_FLOOR, ROOM_H, ROOM_W, Vignette, WALL, WorldBackdrop, glowStyle, hasWalls, roomAt } from './Backdrop';
 import type { Room } from './Backdrop';
@@ -40,8 +40,8 @@ export interface SceneHandle {
   /** Standalone SVG document of the current rendering, framed on the whole plant. */
   /** The whole plant as a standalone SVG; `x`, `y` are the world coordinates of its top left corner. */
   exportSvg(): { svg: string; width: number; height: number; x: number; y: number };
-  /** For checks: sway passes written so far, and the frame-rate governor's level (0 = sway may be written on every frame). */
-  stats(): { swayWrites: number; governor: number };
+  /** For checks: sway passes written so far, the organs those wrote, and the frame-rate governor's level (0 = sway may be written on every frame). */
+  stats(): { swayWrites: number; swayParts: number; swayLooks: number; governor: number };
 }
 
 /**
@@ -92,10 +92,33 @@ interface Camera {
 }
 
 const SETTLE_AGE = 7.2;
+const LOD_STAGES = 3;
+/** How far the plant's layer reaches past the view on every side, as a share of the view (see `layPlant`). */
+const OVERSCAN = 0.25;
+const OVERSCAN_ZOOMING = 0.06;
+
+/**
+ * The elements the sway moves, sorted once after each redraw so that the sway, which looks at them on nearly
+ * every frame, has no names to put together and nothing to look up: each leaf with its tendril and pitcher,
+ * each internode, each flower spike.
+ */
+interface AnimParts {
+  all: Map<string, Element>;
+  chains: Array<{ id: string; leafKey: string; leaf: Element; tendrilKey: string; tendril: Element | null; pitcherKey: string; pitcher: Element | null }>;
+  segs: Array<{ id: string; key: string; el: Element }>;
+  spikes: Array<{ id: string; key: string; el: Element }>;
+}
 
 /** What the scene currently draws: a zoom bucket (for level of detail) and the world region kept in the DOM. */
 interface ViewState {
   bucket: number;
+  /**
+   * A new level of detail is brought in over a few frames, a share of the organs at a time (`stage` of
+   * `LOD_STAGES` done; the rest are still drawn for the bucket before, `prev`): swapping the drawing of every
+   * organ in one frame is the largest single piece of work the page ever hands the browser.
+   */
+  prev: number;
+  stage: number;
   region: { x0: number; y0: number; x1: number; y1: number } | null;
   /** Draw everything at full detail (used while exporting). */
   all: boolean;
@@ -141,6 +164,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   userCamera.current = onUserCamera;
   const lookRef = useRef(look);
   lookRef.current = look;
+  const boxRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const worldRef = useRef<SVGGElement>(null);
   const farRef = useRef<SVGSVGElement>(null);
@@ -149,6 +173,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   const tintBox = useRef(plantBounds(plant, false));
   const lifeRef = useRef<SVGGElement>(null);
   const lifeWorldRef = useRef<SVGGElement>(null);
+  const lifeSvgRef = useRef<SVGSVGElement>(null);
   /** Height of the lamp's shade, or null when there is no lamp. */
   const lampRef = useRef<number | null>(null);
   /** Where the table top is drawn (see `floorScene`). */
@@ -158,7 +183,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   /** The view's size in pixels, read once and again after a resize: asking the browser on every frame makes it lay the page out each time. */
   const vp = useRef({ w: 0, h: 0 });
   const size = (): { w: number; h: number } => {
-    if (!vp.current.w && svgRef.current) vp.current = { w: svgRef.current.clientWidth, h: svgRef.current.clientHeight };
+    if (!vp.current.w && boxRef.current) vp.current = { w: boxRef.current.clientWidth, h: boxRef.current.clientHeight };
     return vp.current.w ? vp.current : { w: 800, h: 600 };
   };
   /** The room the plant stands in (world units), and the plant it was sized for. */
@@ -170,30 +195,67 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   const plantRef = useRef(plant);
   plantRef.current = plant;
 
-  const [view, setView] = useState<ViewState>({ bucket: 0, region: null, all: false });
+  const [view, setView] = useState<ViewState>({ bucket: 0, prev: 0, stage: LOD_STAGES, region: null, all: false });
+  /** The view last asked for (`viewRef`) and the one on the page (`shownRef`): a redraw for a new view is worked out in the background and lands a few frames later. */
   const viewRef = useRef(view);
-  viewRef.current = view;
-  /** Keep the zoom bucket and the drawn region in step with the camera (re-renders only when they change). */
+  const shownRef = useRef(view);
+  useLayoutEffect(() => {
+    shownRef.current = view;
+  }, [view]);
+  // the next share of the organs takes the new level of detail a frame after the last did
+  useEffect(() => {
+    if (view.stage >= LOD_STAGES) return;
+    const id = requestAnimationFrame(() => {
+      if (viewRef.current !== view) return; // a newer view has been asked for since, and carries the stage on
+      const next = { ...view, stage: view.stage + 1 };
+      viewRef.current = next;
+      startTransition(() => setView(next));
+    });
+    return () => cancelAnimationFrame(id);
+  }, [view]);
+  /** When the plant was last redrawn for growth: while it grows it is redrawn all the time anyway, and a redraw in the background would only be started over by each of those. */
+  const grewAt = useRef(0);
+  useLayoutEffect(() => {
+    grewAt.current = performance.now();
+  }, [clock, version]);
+  /**
+   * Keep the zoom bucket and the drawn region in step with the camera (re-renders only when they change).
+   *
+   * A new level of detail redraws most organs and a new region adds and removes them; done at once, either stalls
+   * the gesture that caused it for a tenth of a second or more. They are handed to React as a transition instead:
+   * the new drawing is worked out in slices between frames while the camera keeps moving, and put on the page when
+   * it is ready. The region is asked for before the view reaches the edge of what is drawn, so that it is there in
+   * time; should the view get there first, the redraw is done on the spot after all.
+   */
   const syncView = (): void => {
     const c = cam.current;
     const v = viewRef.current;
     const bucket = Math.round(Math.log2(c.k) * 3);
     let region = v.region;
+    let urgent = false;
     if (interactive) {
-      const svg = svgRef.current;
       const w = size().w / c.k;
       const h = size().h / c.k;
       const x0 = -c.x / c.k;
       const y0 = -c.y / c.k;
-      if (!region || bucket !== v.bucket || x0 < region.x0 || y0 < region.y0 || x0 + w > region.x1 || y0 + h > region.y1) {
-        region = { x0: x0 - w * 0.7, y0: y0 - h * 0.7, x1: x0 + w * 1.7, y1: y0 + h * 1.7 };
+      const lead = 0.4;
+      // (kept while zooming in until it is twice the size it need be: the organs taken off the page on the way in
+      // would only have to be put back on the way out, and putting them there is what costs)
+      if (!region || region.x1 - region.x0 > w * 5.4 || region.y1 - region.y0 > h * 5.4 || x0 - w * lead < region.x0 || y0 - h * lead < region.y0 || x0 + w * (1 + lead) > region.x1 || y0 + h * (1 + lead) > region.y1) {
+        region = { x0: x0 - w * 0.85, y0: y0 - h * 0.85, x1: x0 + w * 1.85, y1: y0 + h * 1.85 };
       }
-    } else region = null;
-    if (bucket !== v.bucket || region !== v.region) {
-      const next = { ...v, bucket, region };
-      viewRef.current = next;
-      setView(next);
+      const on = shownRef.current.region;
+      urgent = !on || x0 < on.x0 || y0 < on.y0 || x0 + w > on.x1 || y0 + h > on.y1 || performance.now() - grewAt.current < 150;
+    } else {
+      region = null;
+      urgent = true;
     }
+    if (bucket !== v.bucket || region !== v.region) {
+      const next = bucket === v.bucket ? { ...v, region } : { ...v, bucket, region, prev: v.bucket, stage: urgent ? LOD_STAGES : 1 };
+      viewRef.current = next;
+      if (urgent) setView(next);
+      else startTransition(() => setView(next));
+    } else if (urgent && shownRef.current !== v) setView(v);
   };
   /** The size the back wall's layer was last painted at (as a scale of its artwork), and the timer that repaints it once a zoom has settled. */
   const farScale = useRef(0);
@@ -201,6 +263,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   useEffect(() => () => window.clearTimeout(farSettle.current), []);
   /** Where the colour-variation layer lies: its top left corner in the world, and the world units one of its pixels covers. */
   const tintAt = useRef({ x: 0, y: 0, f: 1 });
+  const tintPut = useRef<{ el: HTMLElement | null; was: Record<string, string> }>({ el: null, was: {} });
   /**
    * Paint the colour-variation layer for the plant as it now stands: a box round an ellipse about the plant
    * (with room to spare), the field tiled in it from the world's origin and fading to nothing at the
@@ -216,11 +279,19 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     const y = (b.minY + b.maxY) / 2 - ry;
     const f = Math.max(1, (Math.max(rx, ry) * 2) / 900);
     tintAt.current = { x, y, f };
-    tint.style.width = `${((rx * 2) / f).toFixed(1)}px`;
-    tint.style.height = `${((ry * 2) / f).toFixed(1)}px`;
-    tint.style.backgroundImage = `${variationFade()}, url(${tint.dataset.tile})`;
-    tint.style.backgroundSize = `auto, ${(TILE_WORLD / f).toFixed(2)}px`;
-    tint.style.backgroundPosition = `0 0, ${(-x / f).toFixed(2)}px ${(-y / f).toFixed(2)}px`;
+    // (each is written only when it has changed: the picture is a long data URL, costly for the browser to read again)
+    if (tintPut.current.el !== tint) tintPut.current = { el: tint, was: {} };
+    const was = tintPut.current.was;
+    const put = (name: 'width' | 'height' | 'backgroundImage' | 'backgroundSize' | 'backgroundPosition', value: string): void => {
+      if (was[name] === value) return;
+      was[name] = value;
+      tint.style[name] = value;
+    };
+    put('width', `${((rx * 2) / f).toFixed(1)}px`);
+    put('height', `${((ry * 2) / f).toFixed(1)}px`);
+    put('backgroundImage', `${variationFade()}, url(${tint.dataset.tile})`);
+    put('backgroundSize', `auto, ${(TILE_WORLD / f).toFixed(2)}px`);
+    put('backgroundPosition', `0 0, ${(-x / f).toFixed(2)}px ${(-y / f).toFixed(2)}px`);
   };
   /** The furthest out the camera may zoom: the view never takes in more than the room. */
   const minZoom = useRef(0.05);
@@ -249,12 +320,76 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     c.x = Math.max(w - x1 * k, Math.min(-x0 * k, c.x));
     c.y = Math.max(h - r.y1 * k, Math.min(-y0 * k, c.y));
   };
+  /** The camera the plant's layer was last painted for, and the view's size then. */
+  const painted = useRef<{ x: number; y: number; k: number; w: number; h: number; mx: number; my: number } | null>(null);
+  const plantSettle = useRef(0);
+  useEffect(() => () => window.clearTimeout(plantSettle.current), []);
+  /**
+   * Put the plant where the camera is. Writing the camera into the drawing makes the browser paint the whole plant
+   * again, so a moving camera used to cost a full repaint on every frame. The plant's layer is instead painted a
+   * little larger than the view and then only moved by the compositor, which costs nothing, until the view nears
+   * the layer's edge; then it is painted again around the new place. A zoom is followed the same way for a few
+   * per cent (too little a stretch to see), painted afresh beyond that and once more as soon as the zoom rests.
+   */
+  const layPlant = (fresh = false): void => {
+    const svg = svgRef.current;
+    const world = worldRef.current;
+    if (!svg || !world) return;
+    // (the layer of flies, drops and dust lies on the plant's and is placed with it)
+    const lifeSvg = lifeSvgRef.current;
+    const c = cam.current;
+    if (!interactive) {
+      world.setAttribute('transform', `translate(${c.x.toFixed(2)} ${c.y.toFixed(2)}) scale(${c.k.toFixed(6)})`);
+      return;
+    }
+    const { w, h } = size();
+    const dpr = window.devicePixelRatio || 1;
+    const snap = (v: number): number => Math.round(v * dpr) / dpr;
+    const p = painted.current;
+    window.clearTimeout(plantSettle.current);
+    let zooming = false;
+    if (!fresh && p && p.w === w && p.h === h) {
+      const s = c.k / p.k;
+      const still = Math.abs(s - 1) < 1e-7;
+      zooming = !still;
+      // (moved by whole device pixels, so the layer is not resampled)
+      const tx = still ? snap(c.x - p.x) : c.x - s * p.x + p.mx * (1 - s);
+      const ty = still ? snap(c.y - p.y) : c.y - s * p.y + p.my * (1 - s);
+      const covers = tx - p.mx <= 0 && ty - p.my <= 0 && tx - p.mx + s * (w + 2 * p.mx) >= w && ty - p.my + s * (h + 2 * p.my) >= h;
+      if (covers && Math.abs(s - 1) <= Math.min(0.1, 0.035 * dpr)) {
+        const move = still ? `translate(${tx}px, ${ty}px)` : `translate(${tx.toFixed(3)}px, ${ty.toFixed(3)}px) scale(${s.toFixed(6)})`;
+        svg.style.transform = move;
+        if (lifeSvg) lifeSvg.style.transform = move;
+        if (!still) plantSettle.current = window.setTimeout(() => layPlant(true), 70);
+        return;
+      }
+    }
+    // The margin is there for panning. In the middle of a zoom the layer is painted again every few frames
+    // whatever its size, and every bit of margin is more to paint each time: it gets a narrow one until the
+    // zoom rests.
+    const over = zooming ? OVERSCAN_ZOOMING : OVERSCAN;
+    const mx = Math.round(w * over);
+    const my = Math.round(h * over);
+    const at = { x: snap(c.x), y: snap(c.y), k: c.k, w, h, mx, my };
+    const worldAt = `translate(${(at.x + mx).toFixed(3)} ${(at.y + my).toFixed(3)}) scale(${at.k.toFixed(6)})`;
+    if (zooming) plantSettle.current = window.setTimeout(() => layPlant(true), 120);
+    for (const [el, g] of [[svg, world], [lifeSvg, lifeWorldRef.current]] as const) {
+      if (!el || !g) continue;
+      if (!p || p.w !== w || p.h !== h || p.mx !== mx || p.my !== my) {
+        el.style.left = `${-mx}px`;
+        el.style.top = `${-my}px`;
+        el.style.width = `${w + 2 * mx}px`;
+        el.style.height = `${h + 2 * my}px`;
+      }
+      g.setAttribute('transform', worldAt);
+      el.style.transform = 'translate(0px, 0px)';
+    }
+    painted.current = at;
+  };
   const applyCamera = (): void => {
     confine();
     const c = cam.current;
-    const worldAt = `translate(${c.x.toFixed(2)} ${c.y.toFixed(2)}) scale(${c.k.toFixed(4)})`;
-    worldRef.current?.setAttribute('transform', worldAt);
-    lifeWorldRef.current?.setAttribute('transform', worldAt);
+    layPlant();
     const far = farRef.current;
     if (far) {
       // the back wall is part of the room: it moves and scales with everything else (on a layer of its own, so the swaying plant does not repaint it)
@@ -298,7 +433,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     window.addEventListener('resize', onResize);
     // the view also changes size without the window doing so (the advanced panel opening beside it)
     const ro = new ResizeObserver(onResize);
-    if (svgRef.current) ro.observe(svgRef.current);
+    if (boxRef.current) ro.observe(boxRef.current);
     return () => {
       window.removeEventListener('resize', onResize);
       ro.disconnect();
@@ -399,7 +534,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       /** Where the organ is right now: on screen, and in world units under the current camera. */
       const where = (el: Element): { sx: number; sy: number; wx: number; wy: number; w: number; h: number } => {
         const r = el.getBoundingClientRect();
-        const s = svg.getBoundingClientRect();
+        const s = boxRef.current!.getBoundingClientRect();
         const c = cam.current;
         const sx = r.left + r.width / 2 - s.left;
         const sy = r.top + r.height / 2 - s.top;
@@ -427,15 +562,14 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       glide.current = requestAnimationFrame(step);
       return true;
     },
-    stats: () => ({ swayWrites: swayWrites.current, governor: governor.current }),
+    stats: () => ({ swayWrites: swayWrites.current, swayParts: swayParts.current, swayLooks: swayLooks.current, governor: governor.current }),
     exportSvg() {
       // the export needs every organ at full detail, not just what the camera currently shows
-      const before = viewRef.current;
-      flushSync(() => setView({ ...before, all: true }));
+      flushSync(() => setView({ ...viewRef.current, all: true }));
       try {
         return snapshot();
       } finally {
-        flushSync(() => setView(viewRef.current === before ? before : { ...viewRef.current, all: false }));
+        flushSync(() => setView(viewRef.current));
       }
     },
   }));
@@ -485,7 +619,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       fit();
     });
     // (cards in the gallery: refit when the card changes size)
-    if (svgRef.current) ro.observe(svgRef.current);
+    if (boxRef.current) ro.observe(boxRef.current);
     return () => ro.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [interactive]);
@@ -499,8 +633,9 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     let downTarget: Element | null = null;
     let pinch = 0;
     let dragSupport: string | null = null;
+    // (measured from the view, not from the plant's layer, which is larger than the view and moves about)
     const local = (e: { clientX: number; clientY: number }): { x: number; y: number } => {
-      const r = svg.getBoundingClientRect();
+      const r = boxRef.current!.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     };
     const zoomAt = (p: { x: number; y: number }, factor: number): void => {
@@ -600,7 +735,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   }, [look.sound, animate, interactive]);
   // Ambient sway is applied imperatively (no React re-render per frame): each
   // chain is re-posed top-down and written straight to the three DOM nodes.
-  const anim = useRef(new Map<string, Element>());
+  const anim = useRef<AnimParts>({ all: new Map(), chains: [], segs: [], spikes: [] });
   const swing = useRef(new PitcherSwing());
   /**
    * What the sway last wrote to each organ. React writes an organ's rest pose
@@ -609,43 +744,90 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
    * is put back before the browser paints. Without this an organ shows its
    * rest pose until the next sway pass, which on a large plant is two frames away.
    */
-  const posed = useRef(new Map<string, { pass: number; transform: string | null; d: string | null }>());
-  /** Set when React has redrawn organs since the sway was last written: the next sway pass then writes whatever has moved. */
+  const posed = useRef(new Map<string, { transform: string | null; d: string | null }>());
+  /**
+   * The organs React has redrawn since the sway last wrote them: their pose on the page is an old one (put back
+   * above), so the next sway pass writes them whether they have moved or not. Only these: a growing plant redraws
+   * a handful of organs at a time, and writing all the others again with them was most of what growing cost.
+   */
+  const stale = useRef(new Set<string>());
+  /** Set when React has redrawn organs since the sway last looked: the next frame looks again without waiting. */
   const renderedSinceSway = useRef(false);
-  /** For checks: how many sway passes have been written, and the governor's level (0 = every frame). */
+  /** For checks: how many sway passes have been written, how many organs those wrote, and the governor's level (0 = every frame). */
   const swayWrites = useRef(0);
+  const swayParts = useRef(0);
+  const swayLooks = useRef(0);
   const governor = useRef(0);
-  /** Frame counter, the frame of the last sway pass, and that pass's number. */
-  const frame = useRef({ now: 0, posedAt: -10, pass: 0 });
+  /** Frame counter and the frame of the last sway pass. */
+  const frame = useRef({ now: 0, posedAt: -10 });
   useLayoutEffect(() => {
     const map = new Map<string, Element>();
-    svgRef.current?.querySelectorAll('[data-anim]').forEach((el) => map.set(el.getAttribute('data-anim')!, el));
-    anim.current = map;
+    const parts: AnimParts = { all: map, chains: [], segs: [], spikes: [] };
+    svgRef.current?.querySelectorAll('[data-anim]').forEach((el) => {
+      const key = el.getAttribute('data-anim')!;
+      map.set(key, el);
+      const cut = key.indexOf(':');
+      const kind = key.slice(0, cut);
+      const id = key.slice(cut + 1);
+      if (kind === 'seg') parts.segs.push({ id, key, el });
+      else if (kind === 'flower') parts.spikes.push({ id, key, el });
+      else if (kind === 'leaf') parts.chains.push({ id, leafKey: key, leaf: el, tendrilKey: `tendril:${id}`, tendril: null, pitcherKey: `pitcher:${id}`, pitcher: null });
+    });
+    for (const ch of parts.chains) {
+      ch.tendril = map.get(ch.tendrilKey) ?? null;
+      ch.pitcher = map.get(ch.pitcherKey) ?? null;
+    }
+    anim.current = parts;
     const f = frame.current;
-    renderedSinceSway.current = true;
     if (f.posedAt < 0) return; // no sway: the rest pose React wrote is the right one
     for (const [key, el] of map) {
       const w = posed.current.get(key);
-      if (!w || w.pass !== f.pass) continue;
-      if (w.transform === null) {
-        if (el.hasAttribute('transform')) el.removeAttribute('transform');
-      } else if (el.getAttribute('transform') !== w.transform) el.setAttribute('transform', w.transform);
-      if (w.d !== null && el.getAttribute('d') !== w.d) el.setAttribute('d', w.d);
+      let redrawn = !w;
+      if (w) {
+        if (w.transform === null) {
+          if (el.hasAttribute('transform')) {
+            el.removeAttribute('transform');
+            redrawn = true;
+          }
+        } else if (el.getAttribute('transform') !== w.transform) {
+          el.setAttribute('transform', w.transform);
+          redrawn = true;
+        }
+        if (w.d !== null && el.getAttribute('d') !== w.d) {
+          el.setAttribute('d', w.d);
+          redrawn = true;
+        }
+      }
+      if (redrawn && !stale.current.has(key)) {
+        stale.current.add(key);
+        renderedSinceSway.current = true;
+      }
     }
   });
   useEffect(() => {
-    /** Where each leaf's tip and pitcher were when the sway was last written, to tell how far they have moved since. */
+    /** Where two points of each piece were when the sway last wrote it (world units), to tell how far it has moved since. */
     const shownAt = new Map<string, [number, number, number, number]>();
+    type Spot = [number, number, number, number];
+    /** How far a piece has moved since it was last written; no limit if it never was, or React has redrawn it since. */
+    const gone = (key: string, at: Spot): number => {
+      const was = shownAt.get(key);
+      if (!was || stale.current.has(key)) return Infinity;
+      return Math.max(Math.hypot(at[0] - was[0], at[1] - was[1]), Math.hypot(at[2] - was[2], at[3] - was[3]));
+    };
     /**
-     * Pose every organ for time `t` (null = the rest pose). The poses are worked out on every frame, but they are
+     * Pose every organ for time `t` (null = the rest pose). The poses are worked out at every look, but they are
      * only written to the page, which makes the browser repaint the plant, when something has moved far enough on
-     * screen to be seen (`minMove`, in world units) or when `force` is set. Returns 1 when it wrote, otherwise
-     * how far along toward `minMove` the largest movement was (0..1).
+     * screen to be seen (`minMove`, in world units), or has to be written anyway. A pass then writes the pieces
+     * that have moved at least half that far and leaves the rest as they are: in a light wind most of a plant is
+     * nearly still while a few pitchers swing, and writing the still part as well is what made a pass slow.
+     * `all` writes everything. Returns 1 when it wrote, otherwise how far along toward `minMove` the largest
+     * movement was (0..1).
      */
-    const pose = (t: number | null, minMove = 0, force = true): number => {
+    const pose = (t: number | null, minMove = 0, all = true): number => {
       const p = plantRef.current;
       const c = clockRef.current;
-      const els = anim.current;
+      const parts = anim.current;
+      swayLooks.current++;
       // cull: only organs inside the viewport are re-posed
       const k = cam.current.k;
       const x0 = -cam.current.x / k;
@@ -655,16 +837,23 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       const wind = lookRef.current.wind;
       // stems bend joint by joint; everything at a node is drawn under that node's matrix
       const sway = t === null ? null : bendMatrices(p, c, t, wind);
-      const work: Array<{ leaf: Leaf; lg: Element; ch: ChainPose; nm: Mat | undefined }> = [];
-      let moved = force ? Infinity : 0;
-      for (const leaf of Object.values(p.leaves)) {
+      const work: Array<{ leaf: Leaf; part: AnimParts['chains'][number]; sw: Sway; nm: Mat | undefined; at: Spot; far: number }> = [];
+      const segs: Array<{ key: string; el: Element; m: Mat | undefined; at: Spot; far: number }> = [];
+      const spikes: Array<{ key: string; el: Element; transform: string | null; at: Spot; far: number }> = [];
+      let most = 0;
+      let must = all || t === null;
+      const note = (far: number): void => {
+        if (far === Infinity) must = true;
+        else if (far > most) most = far;
+      };
+      for (const part of parts.chains) {
+        const leaf = p.leaves[part.id];
+        if (!leaf) continue;
         if (t !== null) {
           const m = leaf.length * 2;
           if (leaf.base.x < x0 - m || leaf.base.x > x1 + m || leaf.base.y < y0 - m || leaf.base.y > y1 + m) continue;
         }
         if (leaf.bornAt > c) continue;
-        const lg = els.get(`leaf:${leaf.id}`);
-        if (!lg) continue;
         const gust = t === null ? 0 : gustAt(t, leaf.base.x);
         const amount = Math.min(1, (c - leaf.bornAt) / 3) * wind * (0.6 + 0.8 * gust);
         const nm = sway?.get(leaf.nodeId);
@@ -680,68 +869,90 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
           const gy = td.grip.y - nm[5];
           sw = { ...sw, tendrilEnd: { x: nm[0] * gx + nm[1] * gy, y: nm[2] * gx + nm[3] * gy } };
         }
-        const ch = chainPose(p, leaf, c, sw);
+        // (only where things are: the tendril's curve is worked out when the chain is written, below)
+        const ch = chainPose(p, leaf, c, sw, false);
         if (t !== null && td && pit && ch.attach) swing.current.step(leaf, td, pit, t, wind, gust, ch.tip, ch.attach, nm);
-        work.push({ leaf, lg, ch, nm });
-        if (t !== null && moved < minMove) {
-          // how far the leaf's tip and what hangs from it have travelled since they were last drawn
-          const end = ch.attach ?? ch.tip;
-          const tx = nm ? nm[0] * ch.tip.x + nm[2] * ch.tip.y + nm[4] : ch.tip.x;
-          const ty = nm ? nm[1] * ch.tip.x + nm[3] * ch.tip.y + nm[5] : ch.tip.y;
-          const ex = nm ? nm[0] * end.x + nm[2] * end.y + nm[4] : end.x;
-          const ey = nm ? nm[1] * end.x + nm[3] * end.y + nm[5] : end.y;
-          const was = shownAt.get(leaf.id);
-          moved = was ? Math.max(moved, Math.hypot(tx - was[0], ty - was[1]), Math.hypot(ex - was[2], ey - was[3])) : Infinity;
-        }
+        // the leaf's tip and what hangs from it: where they are, and how far that is from where they were last drawn
+        const end = ch.attach ?? ch.tip;
+        const at: Spot = nm
+          ? [nm[0] * ch.tip.x + nm[2] * ch.tip.y + nm[4], nm[1] * ch.tip.x + nm[3] * ch.tip.y + nm[5], nm[0] * end.x + nm[2] * end.y + nm[4], nm[1] * end.x + nm[3] * end.y + nm[5]]
+          : [ch.tip.x, ch.tip.y, end.x, end.y];
+        const far = t === null || (stale.current.size > 0 && (stale.current.has(part.tendrilKey) || stale.current.has(part.pitcherKey))) ? Infinity : gone(part.leafKey, at);
+        note(far);
+        work.push({ leaf, part, sw, nm, at, far });
       }
       if (t !== null) swing.current.separate();
-      if (t !== null && moved < minMove) return moved / minMove;
+      for (const { id, key, el } of parts.segs) {
+        const node = p.nodes[id];
+        if (!node) continue;
+        const m = sway?.get(id);
+        // an internode is moved as a whole: two points of it, its far end and one a little way off, tell how far
+        const n = node.pos;
+        const at: Spot = m ? [m[0] * n.x + m[2] * n.y + m[4], m[1] * n.x + m[3] * n.y + m[5], m[0] * n.x + m[2] * (n.y + 40) + m[4], m[1] * n.x + m[3] * (n.y + 40) + m[5]] : [n.x, n.y, n.x, n.y + 40];
+        const far = t === null ? Infinity : gone(key, at);
+        note(far);
+        segs.push({ key, el, m, at, far });
+      }
+      for (const { id, key, el } of parts.spikes) {
+        const f = p.flowers[id];
+        if (!f) continue;
+        const nm = sway?.get(f.nodeId);
+        const n = p.nodes[f.nodeId];
+        if (!nm || t === null || !n) {
+          const at: Spot = [0, 0, 0, 0];
+          const far = t === null ? Infinity : gone(key, at);
+          note(far);
+          spikes.push({ key, el, transform: null, at, far });
+          continue;
+        }
+        // a spike is a springy stalk: it nods about its foot
+        const nod = Math.sin(t * 1.1 + f.length) * 0.02 * wind * (0.5 + gustAt(t, n.pos.x));
+        const fx = nm[0] * n.pos.x + nm[2] * n.pos.y + nm[4];
+        const fy = nm[1] * n.pos.x + nm[3] * n.pos.y + nm[5];
+        const at: Spot = [fx, fy, fx + nod * f.length, fy];
+        const far = gone(key, at);
+        note(far);
+        spikes.push({ key, el, transform: matToSvg(nm) + ` rotate(${((nod * 180) / Math.PI).toFixed(2)} ${n.pos.x.toFixed(1)} ${n.pos.y.toFixed(1)})`, at, far });
+      }
+      if (!must && most < minMove) return most / minMove;
 
-      const pass = ++frame.current.pass;
       frame.current.posedAt = t === null ? -10 : frame.current.now;
       if (t === null) {
         posed.current.clear();
         shownAt.clear();
+        stale.current.clear();
       }
+      const least = all || t === null ? -1 : minMove * 0.5;
       /** Write a pose to an element and remember it (see `posed`). */
       const write = (key: string, el: Element, transform: string | null, d: string | null = null): void => {
         if (transform === null) el.removeAttribute('transform');
         else el.setAttribute('transform', transform);
         if (d !== null) el.setAttribute('d', d);
-        if (t !== null) posed.current.set(key, { pass, transform, d });
+        if (t !== null) posed.current.set(key, { transform, d });
+        stale.current.delete(key);
+        swayParts.current++;
       };
-      for (const id of Object.keys(p.nodes)) {
-        const el = els.get(`seg:${id}`);
-        if (!el) continue;
-        const m = sway?.get(id);
-        write(`seg:${id}`, el, m ? matToSvg(m) : null);
+      for (const { key, el, m, at, far } of segs) {
+        if (far < least) continue;
+        write(key, el, m ? matToSvg(m) : null);
+        if (t !== null) shownAt.set(key, at);
       }
-      for (const { leaf, lg, ch, nm } of work) {
+      for (const { leaf, part, sw, nm, at, far } of work) {
+        if (far < least) continue;
+        const ch = chainPose(p, leaf, c, sw);
         const vm = nm ? matToSvg(nm) : null;
-        write(`leaf:${leaf.id}`, lg, (vm ? vm + ' ' : '') + leafTransform(ch.base, ch.leafRot));
-        if (ch.tendril) {
-          const te = els.get(`tendril:${leaf.id}`);
-          if (te) write(`tendril:${leaf.id}`, te, vm, tendrilPath(ch));
-        }
-        const pe = ch.matrix ? els.get(`pitcher:${leaf.id}`) : null;
-        if (pe && ch.matrix) write(`pitcher:${leaf.id}`, pe, (vm ? vm + ' ' : '') + matToSvg(ch.matrix));
-        if (t !== null) {
-          const end = ch.attach ?? ch.tip;
-          shownAt.set(leaf.id, nm ? [nm[0] * ch.tip.x + nm[2] * ch.tip.y + nm[4], nm[1] * ch.tip.x + nm[3] * ch.tip.y + nm[5], nm[0] * end.x + nm[2] * end.y + nm[4], nm[1] * end.x + nm[3] * end.y + nm[5]] : [ch.tip.x, ch.tip.y, end.x, end.y]);
-        }
+        write(part.leafKey, part.leaf, (vm ? vm + ' ' : '') + leafTransform(ch.base, ch.leafRot));
+        if (ch.tendril && part.tendril) write(part.tendrilKey, part.tendril, vm, tendrilPath(ch));
+        if (part.pitcher && ch.matrix) write(part.pitcherKey, part.pitcher, (vm ? vm + ' ' : '') + matToSvg(ch.matrix));
+        // (a tendril or pitcher the chain no longer draws is no longer waiting to be written)
+        stale.current.delete(part.tendrilKey);
+        stale.current.delete(part.pitcherKey);
+        if (t !== null) shownAt.set(part.leafKey, at);
       }
-      for (const f of Object.values(p.flowers)) {
-        const el = els.get(`flower:${f.id}`);
-        if (!el) continue;
-        const nm = sway?.get(f.nodeId);
-        if (!nm || t === null) {
-          write(`flower:${f.id}`, el, null);
-          continue;
-        }
-        // a spike is a springy stalk: it nods about its foot
-        const n = p.nodes[f.nodeId];
-        const nod = n ? Math.sin(t * 1.1 + f.length) * 0.02 * wind * (0.5 + gustAt(t, n.pos.x)) : 0;
-        write(`flower:${f.id}`, el, matToSvg(nm) + (n ? ` rotate(${((nod * 180) / Math.PI).toFixed(2)} ${n.pos.x.toFixed(1)} ${n.pos.y.toFixed(1)})` : ''));
+      for (const { key, el, transform, at, far } of spikes) {
+        if (far < least) continue;
+        write(key, el, transform);
+        if (t !== null) shownAt.set(key, at);
       }
       return 1;
     };
@@ -762,23 +973,21 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     let since = 0;
     let calm = 0;
     let hold = 5;
-    let lastView = '';
     let wait = 0;
     const tick = (ms: number): void => {
       frame.current.now++;
       since++;
-      // after the plant was redrawn (growth) or the zoom changed, the sway is written whatever has moved
-      // (a pan alone does not: an organ coming into view takes up its sway at the next write, a moment later)
-      const viewNow = `${cam.current.k}`;
-      const force = renderedSinceSway.current || viewNow !== lastView;
-      if (level < REST && since > level && (force || --wait <= 0)) {
-        const far = pose(ms / 1000, (seen * COARSER[level]) / cam.current.k, force);
+      // after React has redrawn organs (growth, a new level of detail) the sway looks again at once and writes those
+      // (a pan or a zoom alone does not hurry it: an organ coming into view takes up its sway at the next write, a
+      // moment later, and the nearer the camera, the smaller the movement that counts as seen)
+      const hurry = renderedSinceSway.current;
+      renderedSinceSway.current = false;
+      if (level < REST && since > level && (hurry || --wait <= 0)) {
+        const far = pose(ms / 1000, (seen * COARSER[level]) / cam.current.k, false);
         if (far >= 1) {
           // seen from afar the plant moves slowly on screen: the next look is put off for about half as long as this write took to come due
           wait = Math.min(4, Math.floor(since * 0.5));
           since = 0;
-          renderedSinceSway.current = false;
-          lastView = viewNow;
           swayWrites.current++;
         } else {
           // not yet: look again when, at this rate, the movement would be nearly enough (never more than four frames on: the pitchers' swing is stepped by these looks)
@@ -905,10 +1114,11 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       if (f.bornAt > clock) continue;
       items.push({ z: rankOf('flower', f.id), el: <FlowerView key={f.id} look={look} plant={plant} flower={f} clockKey={Math.round(clock * 8) / 8} /> });
     }
-    const lodK = Math.pow(2, view.bucket / 3) * look.detail;
     const region = view.all ? null : view.region;
     let culled = 0;
+    let nth = -1;
     for (const leaf of Object.values(plant.leaves)) {
+      nth++;
       if (leaf.bornAt > clock) continue;
       if (region) {
         const b = chainBox(plant, leaf);
@@ -917,6 +1127,9 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
           continue;
         }
       }
+      // (while a new level of detail is being brought in, this organ may still be on the one before)
+      const zoom = Math.pow(2, (view.stage >= LOD_STAGES || nth % LOD_STAGES < view.stage ? view.bucket : view.prev) / 3);
+      const lodK = zoom * look.detail;
       const leafLod = view.all ? 0 : lodFor(leaf.length * leaf.lengthFactor * lodK, 34, 12);
       const lt = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
       const lp = lt?.pitcherId ? plant.pitchers[lt.pitcherId] : null;
@@ -924,7 +1137,16 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       if (leafGone >= 1) continue; // dropped, waiting to be shed
       const pitcherGone = lp ? pitcherDecline(plant, lp, clock) : 0;
       // growing organs follow the exact clock, dying ones a coarser one, everything else is settled and never re-rendered
-      const key = clock - leaf.bornAt <= SETTLE_AGE ? clock : leafGone > 0 || pitcherGone > 0 ? Math.round(clock * 8) / 8 : SETTLED;
+      let key = clock - leaf.bornAt <= SETTLE_AGE ? clock : leafGone > 0 || pitcherGone > 0 ? Math.round(clock * 8) / 8 : SETTLED;
+      if (key === clock && clock - leaf.bornAt > LEAF_DURATION + 0.2 && !view.all) {
+        // The leaf is full size and the tendril out: what is left is the pitcher filling out, over five
+        // plastochrons and more. Redrawn at every step of the clock it changes by a small fraction of a pixel
+        // each time, so it follows a clock stepped just finely enough for a step to stay under about a third
+        // of a pixel at this zoom (seen whole, an eighth of a plastochron; close up, the exact clock as before).
+        const px = Math.max(leaf.length * leaf.lengthFactor, lp ? lp.size * 2 : 0) * zoom;
+        const steps = Math.pow(2, Math.ceil(Math.log2(Math.max(8, px / (0.35 * PITCHER_DURATION)))));
+        if (steps <= 64) key = Math.round(clock * steps) / steps;
+      }
       // A leaf is full size long before its pitcher is: from then until the pitcher has opened it changes only in
       // colour and in the thickness of the stem it clasps, slowly, and a coarser clock redraws it eight times less often.
       const leafKey = key === clock && clock - leaf.bornAt > LEAF_DURATION + 0.2 ? Math.round(clock * 8) / 8 : key;
@@ -958,9 +1180,21 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       // a vine with an elongating internode follows the exact clock; older ones only thicken slowly
       const lastNode = vine.nodeIds.length ? plant.nodes[vine.nodeIds[vine.nodeIds.length - 1]] : null;
       const growing = clock < plant.clock || (lastNode !== null && clock - lastNode.bornAt < STEM_DURATION + 0.2);
-      drawn.push(
-        <VineView key={`${vid}:${si}`} from={si} to={to} soilClip={`${uid}-soil`} fine={fineVines} look={look} plant={plant} vine={vine} nodeCount={vine.nodeIds.length} clock={growing ? clock : Math.round(clock * 8) / 8} selected={selectedId === vine.id} />,
-      );
+      const run = (a: number, b: number, at: number): void => {
+        drawn.push(<VineView key={`${vid}:${a}`} from={a} to={b} soilClip={`${uid}-soil`} fine={fineVines} look={look} plant={plant} vine={vine} nodeCount={vine.nodeIds.length} clock={at} selected={selectedId === vine.id} />);
+      };
+      const coarse = Math.round(clock * 8) / 8;
+      if (!growing) run(si, to, coarse);
+      else {
+        // Of a growing vine only the tip changes from one moment to the next: the last internode lengthens and
+        // the one before has just stopped being the tip. Those two follow the exact clock; the rest of the vine,
+        // however long, is drawn like a finished one and not redrawn at every step.
+        let born = 0;
+        while (born < vine.nodeIds.length && plant.nodes[vine.nodeIds[born]].bornAt <= clock) born++;
+        const cut = Math.max(si, Math.min(to, born - 2));
+        if (cut > si) run(si, cut, coarse);
+        if (to > cut) run(cut, to, clock);
+      }
     }
     return { drawn, culled };
   }, [plant, version, clock, view, look, selectedId, order, uid]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -995,20 +1229,30 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tintUrl, plant, version]);
   return (
-    <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', isolation: 'isolate', background: plain ? PAPER : WALL }}>
+    <div ref={boxRef} style={{ position: 'absolute', inset: 0, overflow: 'hidden', isolation: 'isolate', background: plain ? PAPER : WALL }}>
       {!plain && <FarBackdrop ref={farRef} style={look.backdrop} seed={plant.seed} uid={uid} fromLeft={lightDir(look).x >= 0} light={skyLight} warm={skyWarm} />}
       {/* a layer of its own (the transform): its wide blurred edge is costly to paint and must not be repainted under the swaying plant */}
       {!plain && <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', opacity: 0.12 + 0.88 * skyLight, transform: 'translateZ(0)', willChange: 'transform', ...glowStyle(look) }} />}
-      <svg ref={svgRef} className="scene" data-culled={culled} style={{ touchAction: 'none', cursor: interactive ? 'grab' : 'default' }} width="100%" height="100%">
-        {plain && (
+      {/* (fixed to the view, so not in the plant's layer, which moves) */}
+      {plain && (
+        <svg width="100%" height="100%" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
           <defs>
             <radialGradient id={`${uid}-vig`} cx="0.5" cy="0.45" r="0.75">
               <stop offset="0.55" stopColor="#f7f3e9" stopOpacity="0" />
               <stop offset="1" stopColor="#d8cfba" stopOpacity="0.55" />
             </radialGradient>
           </defs>
-        )}
-        {plain && <Vignette uid={uid} />}
+          <Vignette uid={uid} />
+        </svg>
+      )}
+      {/* The lab's plant is a layer larger than the view, placed and sized by `layPlant`; a card's simply fills it. */}
+      <svg
+        ref={svgRef}
+        className="scene"
+        data-culled={culled}
+        style={interactive ? { touchAction: 'none', cursor: 'grab', right: 'auto', bottom: 'auto', transformOrigin: '0 0', willChange: 'transform' } : { touchAction: 'none', cursor: 'default' }}
+        {...(interactive ? {} : { width: '100%', height: '100%' })}
+      >
         <g ref={worldRef} data-role="world">
           <LeafShadeDefs id={`${uid}-ls`} />
           <clipPath id={`${uid}-soil`}>
@@ -1024,7 +1268,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       </svg>
       {/* Flies, drops and dust have a layer to themselves: they move on every frame, and in the plant's own SVG each mote would have the plant under it repainted. */}
       {interactive && (
-        <svg width="100%" height="100%" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', willChange: 'transform' }}>
+        <svg ref={lifeSvgRef} style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none', transformOrigin: '0 0', willChange: 'transform' }}>
           <g ref={lifeWorldRef}>
             <g ref={lifeRef} />
           </g>

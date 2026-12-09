@@ -154,7 +154,26 @@ export interface PitcherGeom {
 const N = 44;
 const geomCache = new Map<string, PitcherGeom>();
 
+/**
+ * The geometry last built for a shape object, with the values it was built from. This is asked for on every
+ * animation frame for every pitcher in view, and making the cache key below (ten numbers formatted into a
+ * string) each time cost more than everything else the pose of a pitcher takes. The values are compared, not
+ * assumed: a shape that was changed in place is built again.
+ */
+const geomOf = new WeakMap<PitcherShapeParams, { geom: PitcherGeom; v: [string, string, number, number, number, number, number, number, number, number] }>();
+
 export function buildPitcherGeom(p: PitcherShapeParams): PitcherGeom {
+  const had = geomOf.get(p);
+  if (had) {
+    const v = had.v;
+    if (v[0] === p.family && v[1] === p.morph && v[2] === p.widthScale && v[3] === p.bellyShift && v[4] === p.mouthTilt && v[5] === p.mouthOpen && v[6] === p.hookAngle && v[7] === p.hookLength && v[8] === p.rimWidth && v[9] === (p.neck ?? 0)) return had.geom;
+  }
+  const geom = buildPitcherGeomByValue(p);
+  geomOf.set(p, { geom, v: [p.family, p.morph, p.widthScale, p.bellyShift, p.mouthTilt, p.mouthOpen, p.hookAngle, p.hookLength, p.rimWidth, p.neck ?? 0] });
+  return geom;
+}
+
+function buildPitcherGeomByValue(p: PitcherShapeParams): PitcherGeom {
   const key = `${p.family}|${p.morph}|${p.widthScale.toFixed(3)}|${p.bellyShift.toFixed(3)}|${p.mouthTilt.toFixed(3)}|${p.mouthOpen.toFixed(3)}|${p.hookAngle.toFixed(3)}|${p.hookLength.toFixed(3)}|${p.rimWidth.toFixed(3)}|${(p.neck ?? 0).toFixed(2)}`;
   const hit = geomCache.get(key);
   if (hit) return hit;

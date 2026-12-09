@@ -101,9 +101,37 @@ export const matToSvg = (m: Mat): string =>
 
 /* ---------------------------------------------------------------- svg paths */
 
-export const f1 = (n: number): string => (Math.round(n * 10) / 10).toString();
-export const f2 = (n: number): string => (Math.round(n * 100) / 100).toString();
-export const f3 = (n: number): string => (Math.round(n * 1000) / 1000).toString();
+/**
+ * A number with at most one, two or three decimals, as short as it can be written ("12", "-0.5", "3.25").
+ *
+ * These write every coordinate of every path, some hundreds of thousands of times while a plant grows, and
+ * turning a fraction into text the general way is slow (the shortest text that reads back as the same number
+ * has to be searched for). Whole numbers are quick, so the value is split into whole parts and put together
+ * here. The text is the same, character for character, as `(Math.round(n * 10) / 10).toString()` and its
+ * like: tests/format.test.ts holds them to it.
+ */
+export const f1 = (n: number): string => {
+  const v = Math.round(n * 10);
+  if (!(v > -1e15 && v < 1e15)) return (v / 10).toString();
+  const q = Math.trunc(v / 10);
+  const r = v - q * 10;
+  return r === 0 ? '' + q : (v < 0 && q === 0 ? '-0.' : q + '.') + (r < 0 ? -r : r);
+};
+const fixedTo = (scale: number, digits: number) => (n: number): string => {
+  const v = Math.round(n * scale);
+  if (!(v > -1e15 && v < 1e15)) return (v / scale).toString();
+  const q = Math.trunc(v / scale);
+  const r = v - q * scale;
+  if (r === 0) return '' + q;
+  let frac = '' + (r < 0 ? -r : r);
+  while (frac.length < digits) frac = '0' + frac;
+  let end = frac.length;
+  while (frac.charCodeAt(end - 1) === 48) end--;
+  if (end !== frac.length) frac = frac.slice(0, end);
+  return (v < 0 && q === 0 ? '-0.' : q + '.') + frac;
+};
+export const f2 = fixedTo(100, 2);
+export const f3 = fixedTo(1000, 3);
 
 type Fmt = (n: number) => string;
 

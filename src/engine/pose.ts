@@ -130,8 +130,12 @@ export function tendrilHalfWidths(t: Tendril, endWidth: number, samples = TENDRI
   return out;
 }
 
-/** Pose of a leaf and everything hanging from it. */
-export function chainPose(plant: Plant, leaf: Leaf, clock: number, sway: Sway = NO_SWAY): ChainPose {
+/**
+ * Pose of a leaf and everything hanging from it. `withTendril` false leaves out the tendril's sampled curve and
+ * widths (`tendrilPts`, `tendrilWidths`), for a caller that only needs to know where things are: everything else
+ * is the same.
+ */
+export function chainPose(plant: Plant, leaf: Leaf, clock: number, sway: Sway = NO_SWAY, withTendril = true): ChainPose {
   const growth = leafGrowthAt(leaf, clock);
   let pose = leafPose(leaf, growth);
   let base = leaf.base;
@@ -193,6 +197,7 @@ export function chainPose(plant: Plant, leaf: Leaf, clock: number, sway: Sway = 
   if (!pitcher) {
     const ext = tendrilExtAt(tendril, clock) * leafScale;
     const end = sway.tendrilEnd ?? { x: tip.x + tendril.restOffset.x * ext + sway.pitcherDx * 0.5, y: tip.y + tendril.restOffset.y * ext };
+    if (!withTendril) return out;
     out.tendrilPts = tendrilPoints(tendril, tip, tipAngle, end, fromAngle(tendril.freeEndAngle));
     out.tendrilWidths = tendrilHalfWidths(tendril, tendril.widthEnd).map((w) => w * lerp(0.5, 1, leafScale));
     return out;
@@ -227,6 +232,7 @@ export function chainPose(plant: Plant, leaf: Leaf, clock: number, sway: Sway = 
   out.attach = attach;
   out.tilt = tilt;
   out.matrix = pitcherMatrix(pitcher, attach, tilt, dev.scale, dev.widthMul);
+  if (!withTendril) return out;
   out.tendrilPts = tendrilPoints(tendril, tip, tipAngle, attach, pitcherAttachDir(pitcher, pg, tilt));
   const endWidth = Math.max(tendril.widthEnd, pg.half[0] * pitcher.size * dev.scale * 0.95);
   out.tendrilWidths = tendrilHalfWidths(tendril, endWidth).map((w) => w * lerp(0.55, 1, leafScale));
