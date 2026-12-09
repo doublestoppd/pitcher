@@ -1,5 +1,5 @@
-import { forwardRef, memo } from 'react';
-import { f1, smoothPath } from '../engine/geometry';
+import { cloneElement, forwardRef, memo, useMemo } from 'react';
+import { f1, f2, smoothPath } from '../engine/geometry';
 import { mix } from '../engine/color';
 import { rngFor } from '../engine/rng';
 import type { Rng } from '../engine/rng';
@@ -302,23 +302,48 @@ interface FarProps {
   warm?: number;
 }
 
-/** The far backdrop: static artwork on a layer of its own. The scene moves it through the forwarded ref. */
+/**
+ * The far backdrop: static artwork on a layer of its own. The scene moves it through the forwarded ref.
+ *
+ * The view through the conservatory's windows changes with the hour. It is not redrawn as it does: it is up to
+ * three fixed pictures laid on one another, the room at night, by day and at the height of dawn or dusk, and
+ * the hour only sets how much of each shows, which the compositor does without painting anything. By day and
+ * at night there is one picture, as before; the others are there only while the light is changing.
+ */
 export const FarBackdrop = memo(
-  forwardRef<SVGSVGElement, FarProps>(function FarBackdrop({ style, seed, uid, fromLeft, light = 1, warm = 0 }, ref) {
-    const r = rngFor(seed, 'backdrop', style);
+  forwardRef<HTMLDivElement, FarProps>(function FarBackdrop({ style, seed, uid, fromLeft, light = 1, warm = 0 }, ref) {
     const id = `${uid}-bd`;
-    const art = style === 'conservatory' ? conservatory(r, id, light, warm, rngFor(seed, 'stars')) : style === 'mist' ? mist(r, id) : style === 'wallpaper' ? wallpaper(r, id) : null;
-    if (!art) return null;
-    return (
-      <svg
-        ref={ref}
-        viewBox={`0 0 ${W} ${H}`}
-        width={W}
-        height={H}
-        style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none', transformOrigin: '0 0', willChange: 'transform' }}
-      >
-        <g transform={fromLeft ? undefined : `translate(${W} 0) scale(-1 1)`}>{art}</g>
+    const flip = fromLeft ? undefined : `translate(${W} 0) scale(-1 1)`;
+    const picture = (key: string, art: JSX.Element): JSX.Element => (
+      <svg key={key} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', willChange: 'opacity' }}>
+        <g transform={flip}>{art}</g>
       </svg>
+    );
+    // (each made once: the same seed gives each the same garden and glazing, and its own names for its gradients)
+    const pictures = useMemo(() => {
+      const r = (): Rng => rngFor(seed, 'backdrop', style);
+      if (style === 'conservatory') {
+        const at = (key: string, l: number, w: number): JSX.Element => picture(key, conservatory(r(), `${id}${key}`, l, w, rngFor(seed, 'stars')));
+        return { night: at('n', 0, 0), day: at('d', 1, 0), glow: at('w', 0.5, 1) };
+      }
+      const art = style === 'mist' ? mist(r(), id) : style === 'wallpaper' ? wallpaper(r(), id) : null;
+      return art ? { only: picture('o', art) } : null;
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [style, seed, id, flip]);
+    if (!pictures) return null;
+    const fade = (el: JSX.Element, opacity: number): JSX.Element => cloneElement(el, { style: { ...el.props.style, opacity: f2(opacity) } });
+    return (
+      <div ref={ref} style={{ position: 'absolute', left: 0, top: 0, width: W, height: H, pointerEvents: 'none', transformOrigin: '0 0', willChange: 'transform' }}>
+        {'only' in pictures ? (
+          pictures.only
+        ) : (
+          <>
+            {light < 1 && pictures.night}
+            {light > 0 && fade(pictures.day!, light)}
+            {warm > 0 && fade(pictures.glow!, warm)}
+          </>
+        )}
+      </div>
     );
   }),
 );
