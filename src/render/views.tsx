@@ -114,8 +114,8 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
       {shadeId && <path d={art.outline} fill={`url(#${shadeId})`} />}
       {art.sheen && <path d={art.sheen} fill="none" stroke={colors.sheen} strokeOpacity={0.12} strokeWidth={f1(art.sheenWidth)} strokeLinecap="round" />}
       {art.sheen && <path d={art.sheen} fill="none" stroke={colors.sheen} strokeOpacity={0.16} strokeWidth={f1(art.sheenWidth * 0.3)} strokeLinecap="round" />}
-      <path d={art.veins} fill="none" stroke={colors.vein} strokeOpacity={f2(0.26 * ink)} strokeWidth={0.4} />
-      <path d={art.sideVeins} fill="none" stroke={colors.vein} strokeOpacity={f2(0.2 * ink)} strokeWidth={0.35} strokeLinecap="round" />
+      <path d={art.veins} fill="none" stroke={colors.vein} strokeOpacity={f2(0.2 * ink)} strokeWidth={0.4} />
+      <path d={art.sideVeins || undefined} fill="none" stroke={colors.vein} strokeOpacity={f2(0.16 * ink)} strokeWidth={0.35} strokeLinecap="round" />
       {fine && <path d={art.mottle} fill={colors.sheen} opacity={0.07} />}
       {fine && art.fold && <path d={art.fold} fill="none" stroke={colors.stroke} strokeOpacity={f2(0.16 * ink)} strokeWidth={f1(art.foldWidth)} strokeLinecap="round" />}
       {art.spots && <path d={art.spots} fill="#6a5632" opacity={0.42} />}

@@ -5,7 +5,7 @@ import { f1, polyPath, ribbonPath, smoothPath, smoothstep } from '../engine/geom
 import type { LeafLocalGeom } from '../engine/leafShape';
 import { hashString, rngFor } from '../engine/rng';
 import type { Genome, Leaf, Vec } from '../engine/types';
-import { bow, signed } from './organic';
+import { bow, signed, unit } from './organic';
 
 /** Renderer-agnostic drawing instructions for one leaf, in the leaf's local frame. */
 export interface LeafArt {
@@ -165,23 +165,23 @@ export function buildLeafArt(geom: LeafLocalGeom, leaf: Leaf, colors: LeafArt['c
     return pts;
   };
   let veins = '';
-  for (const frac of [0.5, 0.82]) {
-    veins += smoothPath(along(frac, leaf.faceNear, 1), false, f1);
-    if (leaf.faceFar > 0.4) veins += smoothPath(along(frac, leaf.faceFar, -1), false, f1);
-  }
-  // ...and fine side veins that leave the midrib at a slant and sweep forward to run with the margin.
-  // (Drawn as straight pale strokes they read as scratches on glass.)
+  // (one each side, near the margin: more than that, with the side veins, drew a rib cage on every leaf)
+  veins += smoothPath(along(0.8, leaf.faceNear, 1), false, f1);
+  if (leaf.faceFar > 0.4) veins += smoothPath(along(0.8, leaf.faceFar, -1), false, f1);
+  // ...and a few fine side veins that leave the midrib at a slant and sweep forward toward the margin.
+  // Only some of the possible places carry one, chosen separately for each half, and they stop at different
+  // distances: a regular, mirrored set down the whole blade reads as ribs.
   let sideVeins = '';
-  const sweep = (side: Vec[], i: number): string => {
+  const sweep = (side: Vec[], i: number, reach: number): string => {
     const j = Math.min(n - 2, i + 3);
     const m = geom.mid[i];
-    const c = { x: geom.mid[i + 1].x + (side[i + 1].x - geom.mid[i + 1].x) * 0.62, y: geom.mid[i + 1].y + (side[i + 1].y - geom.mid[i + 1].y) * 0.62 };
-    const e = { x: geom.mid[j].x + (side[j].x - geom.mid[j].x) * 0.84, y: geom.mid[j].y + (side[j].y - geom.mid[j].y) * 0.84 };
+    const c = { x: geom.mid[i + 1].x + (side[i + 1].x - geom.mid[i + 1].x) * reach * 0.72, y: geom.mid[i + 1].y + (side[i + 1].y - geom.mid[i + 1].y) * reach * 0.72 };
+    const e = { x: geom.mid[j].x + (side[j].x - geom.mid[j].x) * reach, y: geom.mid[j].y + (side[j].y - geom.mid[j].y) * reach };
     return `M${f1(m.x)} ${f1(m.y)}Q${f1(c.x)} ${f1(c.y)} ${f1(e.x)} ${f1(e.y)}`;
   };
-  for (let i = 2; i < n - 3; i += 2) {
-    sideVeins += sweep(geom.near, i);
-    if (leaf.faceFar > 0.4) sideVeins += sweep(geom.far, i);
+  for (let i = 2; i < n - 4; i++) {
+    if (unit(leaf.id, `svn${i}`) < 0.2) sideVeins += sweep(geom.near, i, 0.45 + 0.35 * unit(leaf.id, `srn${i}`));
+    if (leaf.faceFar > 0.4 && unit(leaf.id, `svf${i}`) < 0.2) sideVeins += sweep(geom.far, i, 0.45 + 0.35 * unit(leaf.id, `srf${i}`));
   }
   const blob = (c: Vec, rx: number, ry: number): string => `M${f1(c.x - rx)} ${f1(c.y)}a${f1(rx)} ${f1(ry)} 0 1 0 ${f1(rx * 2)} 0a${f1(rx)} ${f1(ry)} 0 1 0 ${f1(-rx * 2)} 0Z`;
   const onBlade = (u: number, v: number): Vec => {
