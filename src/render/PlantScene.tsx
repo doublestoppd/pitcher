@@ -40,7 +40,7 @@ export interface SceneHandle {
   /** The whole plant as a standalone SVG; `x`, `y` are the world coordinates of its top left corner. */
   exportSvg(): { svg: string; width: number; height: number; x: number; y: number };
   /** For checks: sway passes written so far, the organs those wrote, and the frame-rate governor's level (0 = sway may be written on every frame). */
-  stats(): { swayWrites: number; swayParts: number; swayLooks: number; governor: number; room: number };
+  stats(): { swayWrites: number; swayParts: number; swayLooks: number; governor: number; room: number; zoom: number; layerPaints: number };
 }
 
 /**
@@ -305,6 +305,8 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   /** The camera the plant's layer was last painted for, and the view's size then. */
   const painted = useRef<{ x: number; y: number; k: number; w: number; h: number; mx: number; my: number } | null>(null);
   const plantSettle = useRef(0);
+  /** How often the plant's layer has been painted afresh for a new camera (a measure for tests). */
+  const layerPaints = useRef(0);
   /**
    * The room, the pot and the lamp have a layer of their own under the plant's (lab scene only), placed with it.
    * They change by themselves (the lamp fades on and off and rises as the plant grows, over a second or two),
@@ -345,7 +347,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       const tx = still ? snap(c.x - p.x) : c.x - s * p.x + p.mx * (1 - s);
       const ty = still ? snap(c.y - p.y) : c.y - s * p.y + p.my * (1 - s);
       const covers = tx - p.mx <= 0 && ty - p.my <= 0 && tx - p.mx + s * (w + 2 * p.mx) >= w && ty - p.my + s * (h + 2 * p.my) >= h;
-      if (covers && Math.abs(s - 1) <= Math.min(0.1, 0.035 * dpr)) {
+      if (covers && Math.abs(s - 1) <= Math.min(0.15, 0.075 * dpr)) {
         const move = still ? `translate(${tx}px, ${ty}px)` : `translate(${tx.toFixed(3)}px, ${ty.toFixed(3)}px) scale(${s.toFixed(6)})`;
         svg.style.transform = move;
         if (lifeSvg) lifeSvg.style.transform = move;
@@ -357,6 +359,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     // The margin is there for panning. In the middle of a zoom the layer is painted again every few frames
     // whatever its size, and every bit of margin is more to paint each time: it gets a narrow one until the
     // zoom rests.
+    layerPaints.current++;
     const over = zooming ? OVERSCAN_ZOOMING : OVERSCAN;
     const mx = Math.round(w * over);
     const my = Math.round(h * over);
@@ -552,7 +555,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       glide.current = requestAnimationFrame(step);
       return true;
     },
-    stats: () => ({ swayWrites: swayWrites.current, swayParts: swayParts.current, swayLooks: swayLooks.current, governor: governor.current, room: roomRef.current.scale }),
+    stats: () => ({ swayWrites: swayWrites.current, swayParts: swayParts.current, swayLooks: swayLooks.current, governor: governor.current, room: roomRef.current.scale, zoom: cam.current.k, layerPaints: layerPaints.current }),
     exportSvg() {
       // the export needs every organ at full detail, not just what the camera currently shows
       flushSync(() => setView({ ...viewRef.current, all: true }));
@@ -643,6 +646,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     };
     const down = (e: PointerEvent): void => {
       cancelAnimationFrame(glide.current);
+      wheelTo = 0;
       svg.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, local(e));
       if (pointers.size === 1) {
@@ -691,9 +695,45 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
         onSelect(hit ? hit.getAttribute('data-oid') : null, hit ? hit.getAttribute('data-kind') : null);
       }
     };
+    // A wheel notch asks for a zoom some 17% in or out. Taken at once that is a jump; the camera is eased toward
+    // the zoom asked for instead, covering most of what is left every 80 ms, about the point under the pointer.
+    let wheelTo = 0;
+    let wheelAt = { x: 0, y: 0 };
+    let wheelT = 0;
+    const ease = (now: number): void => {
+      const c = cam.current;
+      const dt = Math.min(64, now - wheelT);
+      wheelT = now;
+      const left = Math.log(wheelTo / c.k);
+      if (Math.abs(left) < 0.002) {
+        zoomAt(wheelAt, wheelTo / c.k);
+        wheelTo = 0;
+        return;
+      }
+      zoomAt(wheelAt, Math.exp(left * (1 - Math.exp(-dt / 80))));
+      // (stopped by a limit: nothing more to do)
+      if (cam.current.k === c.k) wheelTo = 0;
+      else glide.current = requestAnimationFrame(ease);
+    };
     const wheel = (e: WheelEvent): void => {
       e.preventDefault();
-      zoomAt(local(e), Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)));
+      const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016));
+      // (a trackpad pinch comes as many small steps and is smooth already: it is followed as it comes)
+      if (e.ctrlKey || Math.abs(e.deltaY) < 20) {
+        wheelTo = 0;
+        cancelAnimationFrame(glide.current);
+        zoomAt(local(e), factor);
+        return;
+      }
+      // (something else may have taken the camera and stopped the easing: then this notch starts it afresh)
+      const going = wheelTo > 0 && performance.now() - wheelT < 250;
+      wheelTo = Math.min(40, Math.max(0.05, minZoom.current, (going ? wheelTo : cam.current.k) * factor));
+      wheelAt = local(e);
+      if (!going) {
+        cancelAnimationFrame(glide.current);
+        wheelT = performance.now() - 16;
+        glide.current = requestAnimationFrame(ease);
+      }
     };
     svg.addEventListener('pointerdown', down);
     svg.addEventListener('pointermove', move);
