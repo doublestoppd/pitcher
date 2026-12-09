@@ -14,8 +14,11 @@ export interface LeafArt {
   midrib: string;
   /** Flared base that clasps the stem ('' when no stem radius is given). */
   clasp: string;
-  /** Crease where the clasp meets the stem. */
-  claspCrease: string;
+  /**
+   * Where the clasp comes out of the stem, as a line across which it fades in
+   * (x1 y1 x2 y2, in the leaf's own space): clear at the first point, solid at the second.
+   */
+  claspFade: [number, number, number, number] | null;
   veins: string;
   sideVeins: string;
   sheen: string;
@@ -97,14 +100,15 @@ export function buildLeafArt(geom: LeafLocalGeom, leaf: Leaf, colors: LeafArt['c
   // Nepenthes leaves clasp the stem: the base swells into a rounded sheath that wraps the node
   // and narrows smoothly into the midrib, instead of meeting the stem at a cut edge.
   let clasp = '';
-  let claspCrease = '';
+  let claspFade: LeafArt['claspFade'] = null;
   if (stemR > 0 && n > 4) {
     const total = Math.hypot(geom.mid[n - 1].x - geom.mid[0].x, geom.mid[n - 1].y - geom.mid[0].y) || 1;
     const R = Math.min(stemR * 1.06, total * 0.2);
     const reach = Math.min(0.34, Math.max(0.1, (R * 6.5) / total));
     const up: Vec[] = [];
     const down: Vec[] = [];
-    // rounded back, wrapping a little way round the stem
+    // a shallow rounded back, reaching only a little past the stem's middle (the simplified drawing,
+    // which has no fade, would otherwise put a disc of sheath colour over the whole stem)
     const t0x = geom.mid[1].x - geom.mid[0].x;
     const t0y = geom.mid[1].y - geom.mid[0].y;
     const tl = Math.hypot(t0x, t0y) || 1;
@@ -112,7 +116,7 @@ export function buildLeafArt(geom: LeafLocalGeom, leaf: Leaf, colors: LeafArt['c
     const by = -t0y / tl;
     for (const deg of [80, 62, 44, 26, 10]) {
       const a = (deg * Math.PI) / 180;
-      const c = { x: geom.mid[0].x + bx * R * Math.sin(a), y: geom.mid[0].y + by * R * Math.sin(a) };
+      const c = { x: geom.mid[0].x + bx * R * 0.3 * Math.sin(a), y: geom.mid[0].y + by * R * 0.3 * Math.sin(a) };
       up.push({ x: c.x + geom.nrm[0].x * R * Math.cos(a), y: c.y + geom.nrm[0].y * R * Math.cos(a) });
       down.push({ x: c.x - geom.nrm[0].x * R * Math.cos(a), y: c.y - geom.nrm[0].y * R * Math.cos(a) });
     }
@@ -128,7 +132,10 @@ export function buildLeafArt(geom: LeafLocalGeom, leaf: Leaf, colors: LeafArt['c
     clasp = smoothPath(up.concat(down.reverse()), true, f1);
     const cx = geom.mid[0].x;
     const cy = geom.mid[0].y;
-    claspCrease = `M${f1(cx + geom.nrm[0].x * R * 0.8 + bx * R * 0.2)} ${f1(cy + geom.nrm[0].y * R * 0.8 + by * R * 0.2)}Q${f1(cx - bx * R * 0.55)} ${f1(cy - by * R * 0.55)} ${f1(cx - geom.nrm[0].x * R * 0.8 + bx * R * 0.2)} ${f1(cy - geom.nrm[0].y * R * 0.8 + by * R * 0.2)}`;
+// The sheath is not given an end of its own. Drawn as a capped shape with a crease it read as
+    // the open end of a tube turned to the viewer; instead it fades in from the stem's own surface,
+    // clear over the middle of the stem and solid by the time it has left the stem's outline.
+    claspFade = [cx + bx * R * 0.3, cy + by * R * 0.3, cx - bx * R * 1.25, cy - by * R * 1.25];
   }
 
   // Nepenthes venation: a few longitudinal veins running parallel to the margin...
@@ -183,7 +190,7 @@ export function buildLeafArt(geom: LeafLocalGeom, leaf: Leaf, colors: LeafArt['c
     far,
     midrib,
     clasp,
-    claspCrease,
+    claspFade,
     veins,
     sideVeins,
     sheen: sheenPts.length > 2 ? smoothPath(sheenPts, false, f1) : '',

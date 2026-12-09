@@ -66,6 +66,7 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
   const art = buildLeafArt(c.leafGeom, leaf, colors, c.tendrilWidths ? c.tendrilWidths[0] : 0.3, stemR, wear);
   // the sheath is stem-coloured where it wraps the node and runs into the midrib colour
   const claspFill = mix(depthTint(plant.genome.stemColor, leaf.depth, look.haze), colors.midrib, 0.72);
+  const claspId = `${shadeId ?? 'ls'}-c-${leaf.id}`;
   const ld = lightDir(look);
   const reach = (4.1 + 2.2 * leaf.depth) * Math.min(1.6, 0.4 + look.shadow * 0.6);
   const off = rotate({ x: ld.x * reach, y: ld.y * reach }, -c.leafRot);
@@ -127,11 +128,15 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
         </>
       )}
       <path d={art.midrib} fill={colors.midrib} stroke={colors.stroke} strokeOpacity={0.3} strokeWidth={0.35} />
-      {art.clasp && (
+      {art.clasp && art.claspFade && (
         <>
-          <path d={art.clasp} fill={claspFill} stroke={darken(claspFill, 0.4)} strokeOpacity={0.4} strokeWidth={0.35} strokeLinejoin="round" />
-          <path d={art.claspCrease} fill="none" stroke={darken(claspFill, 0.5)} strokeOpacity={0.3} strokeWidth={0.6} strokeLinecap="round" />
-          <path d={art.claspCrease} fill="none" stroke={lighten(claspFill, 0.5)} strokeOpacity={0.3} strokeWidth={0.5} strokeLinecap="round" transform="translate(0.7 0)" />
+          {/* the sheath grows out of the stem: see `claspFade` */}
+          <linearGradient id={claspId} gradientUnits="userSpaceOnUse" x1={f1(art.claspFade[0])} y1={f1(art.claspFade[1])} x2={f1(art.claspFade[2])} y2={f1(art.claspFade[3])}>
+            <stop offset="0" stopColor={claspFill} stopOpacity="0" />
+            <stop offset="0.5" stopColor={claspFill} stopOpacity="0.5" />
+            <stop offset="1" stopColor={claspFill} stopOpacity="1" />
+          </linearGradient>
+          <path d={art.clasp} fill={`url(#${claspId})`} />
         </>
       )}
     </g>
