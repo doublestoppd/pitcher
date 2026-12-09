@@ -1,7 +1,7 @@
 import { memo } from 'react';
 import { getAsset } from '../engine/assets';
 import { darken, depthTint, lighten, mix } from '../engine/color';
-import { add, cubic, cubicTangent, f1, f2, fromAngle, matToSvg, polyPath, ribbonOutline, rotate, smoothPath, smoothstep } from '../engine/geometry';
+import { add, cubic, cubicTangent, f1, f2, f3, fromAngle, matToSvg, polyPath, ribbonOutline, rotate, smoothPath, smoothstep } from '../engine/geometry';
 
 import { chainPose, stemRadius, vineSegmentsAt } from '../engine/pose';
 import { rngFor } from '../engine/rng';
@@ -9,7 +9,7 @@ import { nearestSupport, supportRails } from '../engine/supports';
 import type { ChainPose } from '../engine/pose';
 import type { Leaf, Pitcher, PitcherAppearance, Plant, Vec, Vine } from '../engine/types';
 import { buildLeafArt, leafColors } from './leafArt';
-import { DEFAULT_LOOK, castShadow, lightDir } from './look';
+import { DEFAULT_LOOK, castShadow, inkOf, lightDir, outlineOf } from './look';
 import type { Look } from './look';
 import { bow, ovalPath, signed, unit } from './organic';
 import { lidArt, pitcherPalette, pitcherStaticArt } from './pitcherArt';
@@ -79,6 +79,8 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
   const reach = (4.1 + 2.2 * leaf.depth) * Math.min(1.6, 0.4 + look.shadow * 0.6);
   const off = rotate({ x: ld.x * reach, y: ld.y * reach }, -c.leafRot);
   const sw = 0.45 + 0.1 * leaf.depth;
+  const ink = inkOf(look);
+  const line = outlineOf(look);
   const mi = Math.floor(c.leafGeom.nrm.length / 2);
   const nearLit = c.leafGeom.nrm[mi].x * off.x + c.leafGeom.nrm[mi].y * off.y < 0;
   if (lod > 0) {
@@ -97,7 +99,7 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
         ) : (
           <path d={art.outline} fill={mix(colors.near, colors.far, 0.45)} />
         )}
-        {(lod === 1 || selected) && <path d={art.outline} fill="none" stroke={selected ? ACCENT : colors.stroke} strokeOpacity={selected ? 1 : 0.6} strokeWidth={selected ? 1.4 : sw} />}
+        {(lod === 1 || selected) && <path d={art.outline} fill="none" stroke={selected ? ACCENT : colors.stroke} strokeOpacity={selected ? 1 : f2(0.6 * line)} strokeWidth={selected ? 1.4 : sw} />}
         <path d={art.midrib} fill={ribSmall} />
         {art.clasp && <path d={art.clasp} fill={claspFill} />}
       </g>
@@ -112,10 +114,10 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
       {shadeId && <path d={art.outline} fill={`url(#${shadeId})`} />}
       {art.sheen && <path d={art.sheen} fill="none" stroke={colors.sheen} strokeOpacity={0.12} strokeWidth={f1(art.sheenWidth)} strokeLinecap="round" />}
       {art.sheen && <path d={art.sheen} fill="none" stroke={colors.sheen} strokeOpacity={0.16} strokeWidth={f1(art.sheenWidth * 0.3)} strokeLinecap="round" />}
-      <path d={art.veins} fill="none" stroke={colors.vein} strokeOpacity={0.26} strokeWidth={0.4} />
-      <path d={art.sideVeins} fill="none" stroke={colors.vein} strokeOpacity={0.2} strokeWidth={0.35} strokeLinecap="round" />
+      <path d={art.veins} fill="none" stroke={colors.vein} strokeOpacity={f2(0.26 * ink)} strokeWidth={0.4} />
+      <path d={art.sideVeins} fill="none" stroke={colors.vein} strokeOpacity={f2(0.2 * ink)} strokeWidth={0.35} strokeLinecap="round" />
       {fine && <path d={art.mottle} fill={colors.sheen} opacity={0.07} />}
-      {fine && art.fold && <path d={art.fold} fill="none" stroke={colors.stroke} strokeOpacity={0.16} strokeWidth={f1(art.foldWidth)} strokeLinecap="round" />}
+      {fine && art.fold && <path d={art.fold} fill="none" stroke={colors.stroke} strokeOpacity={f2(0.16 * ink)} strokeWidth={f1(art.foldWidth)} strokeLinecap="round" />}
       {art.spots && <path d={art.spots} fill="#6a5632" opacity={0.42} />}
       {art.dryTip && (
         <>
@@ -131,15 +133,15 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
       {selected ? (
         <path d={art.outline} fill="none" stroke={ACCENT} strokeWidth={1.4} strokeLinejoin="round" />
       ) : !fine ? (
-        <path d={art.outline} fill="none" stroke={colors.stroke} strokeOpacity={0.6} strokeWidth={sw} />
+        <path d={art.outline} fill="none" stroke={colors.stroke} strokeOpacity={f2(0.6 * line)} strokeWidth={sw} />
       ) : (
         <>
           {/* a hand-drawn line is lighter where the light falls and heavier in the shade */}
-          <path d={nearLit ? art.edgeNear : art.edgeFar} fill="none" stroke={colors.stroke} strokeOpacity={0.38} strokeWidth={f2(sw * 0.7)} strokeLinecap="round" />
-          <path d={nearLit ? art.edgeFar : art.edgeNear} fill="none" stroke={colors.stroke} strokeOpacity={0.8} strokeWidth={f2(sw * 1.5)} strokeLinecap="round" />
+          <path d={nearLit ? art.edgeNear : art.edgeFar} fill="none" stroke={colors.stroke} strokeOpacity={f2(0.38 * line)} strokeWidth={f2(sw * 0.7)} strokeLinecap="round" />
+          <path d={nearLit ? art.edgeFar : art.edgeNear} fill="none" stroke={colors.stroke} strokeOpacity={f2(0.8 * line)} strokeWidth={f2(sw * (0.9 + 0.6 * ink))} strokeLinecap="round" />
         </>
       )}
-      <path d={art.midrib} fill={colors.midrib} stroke={colors.stroke} strokeOpacity={0.3} strokeWidth={0.35} />
+      <path d={art.midrib} fill={colors.midrib} stroke={colors.stroke} strokeOpacity={f2(0.3 * ink)} strokeWidth={0.35} />
       {art.clasp && art.claspFade && (
         <>
           {/* the sheath grows out of the stem: see `claspFade` */}
@@ -208,6 +210,7 @@ export const TendrilView = memo(function TendrilView({ plant, leaf, clockKey, se
       opacity={wrap ? undefined : fadeOut(c.leafDecline)}
       fill={col}
       stroke={selected ? ACCENT : darken(col, 0.3)}
+      strokeOpacity={selected ? 1 : f2(outlineOf(look))}
       strokeWidth={selected ? 1.2 : 0.3}
       strokeLinejoin="round"
     />
@@ -284,11 +287,13 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
   const lidFill = mix(pal.lid, pal.lidUnder, lidOpen * 0.85);
   const ink = '#1c1712';
   const light = '#fffdf2';
+  const lines = inkOf(look);
+  const edge = outlineOf(look);
   if (lod > 0) {
     // small on screen: flat silhouette, mouth, rim and lid — no gradients, clips or patterns
     return (
       <>
-        <path d={art.outline} fill={flushed ? mix(pal.body, pal.secondary, 0.25) : appearance.pattern === 'none' ? pal.body : mix(pal.body, pal.secondary, 0.12 + 0.2 * appearance.patternDensity * (1 - youth))} stroke={selected ? ACCENT : pal.stroke} strokeOpacity={selected ? 1 : 0.7} strokeWidth={selected ? 0.02 : 0.0085} />
+        <path d={art.outline} fill={flushed ? mix(pal.body, pal.secondary, 0.25) : appearance.pattern === 'none' ? pal.body : mix(pal.body, pal.secondary, 0.12 + 0.2 * appearance.patternDensity * (1 - youth))} stroke={selected ? ACCENT : pal.stroke} strokeOpacity={selected ? 1 : f2(0.7 * edge)} strokeWidth={selected ? 0.02 : 0.0085} />
         {lod === 1 && <path d={art.interior} fill={pal.interior} />}
         <path d={art.rim} fill={pal.rim} fillRule="evenodd" />
         <path d={lid.path} fill={lidFill} />
@@ -336,6 +341,18 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
             <stop offset="1" stopColor={stalkColor} stopOpacity="0" />
           </radialGradient>
         )}
+        {/* The fluid in the lower part and the shade under the rim are soft washes with no edge of their own:
+            drawn as a filled shape with a line along its top, and as a stroked arc, they cut across the body. */}
+        <linearGradient id={`${gid}-q`} gradientUnits="userSpaceOnUse" x1="0" y1={f2(art.liquidTop + (art.top - art.bottom) * 0.1)} x2="0" y2={f2(art.bottom)}>
+          <stop offset="0" stopColor={ink} stopOpacity="0" />
+          <stop offset="0.45" stopColor={ink} stopOpacity="0.1" />
+          <stop offset="1" stopColor={ink} stopOpacity="0.15" />
+        </linearGradient>
+        <linearGradient id={`${gid}-u`} gradientUnits="userSpaceOnUse" x1="0" y1={f2(art.top)} x2="0" y2={f2(art.top + (art.bottom - art.top) * 0.24)}>
+          <stop offset="0" stopColor={ink} stopOpacity="0.2" />
+          <stop offset="0.5" stopColor={ink} stopOpacity="0.08" />
+          <stop offset="1" stopColor={ink} stopOpacity="0" />
+        </linearGradient>
         <clipPath id={`${gid}-c`}>
           <path d={art.outline} />
         </clipPath>
@@ -349,9 +366,9 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
       {pitcher.depth > -0.5 && look.shadow > 0 && (
         <path d={art.outline} fill={SHADOW} opacity={f2(Math.min(0.34, 0.13 * castShadow(look)))} transform={`translate(${f2(0.064 * ld.x * pitcher.facing * (1 + 0.3 * pitcher.depth))} ${f2(0.06 * ld.y)})`} />
       )}
-      {art.hairs && <path d={art.hairs} fill="none" stroke={pal.stroke} strokeWidth={0.0035} strokeOpacity={0.6} strokeLinecap="round" />}
-      {art.wings && <path d={art.wings} fill={pal.wing} stroke={pal.stroke} strokeWidth={0.004} strokeOpacity={0.6} />}
-      {art.fringe && <path d={art.fringe} fill="none" stroke={pal.stroke} strokeWidth={0.004} strokeOpacity={0.55} strokeLinecap="round" />}
+      {art.hairs && <path d={art.hairs} fill="none" stroke={pal.stroke} strokeWidth={0.0035} strokeOpacity={f2(0.6 * edge)} strokeLinecap="round" />}
+      {art.wings && <path d={art.wings} fill={pal.wing} stroke={pal.stroke} strokeWidth={0.004} strokeOpacity={f2(0.6 * edge)} />}
+      {art.fringe && <path d={art.fringe} fill="none" stroke={pal.stroke} strokeWidth={0.004} strokeOpacity={f2(0.55 * edge)} strokeLinecap="round" />}
       <path d={art.outline} fill={`url(#${gid}-b)`} />
       <g clipPath={`url(#${gid}-c)`}>
         {flushed && <path d={art.outline} fill={`url(#${gid}-f)`} />}
@@ -361,30 +378,23 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
         )}
         {senescence > 0 && <path d={art.outline} fill={`url(#${gid}-d)`} />}
         {/* the fluid inside shows faintly through the wall */}
-        <path d={art.liquid} fill={ink} opacity={0.09} />
-        <path d={art.liquidLine} fill="none" stroke={light} strokeOpacity={0.13} strokeWidth={0.007} strokeLinecap="round" />
-        <path d={art.veins} fill="none" stroke={ink} strokeOpacity={0.075} strokeWidth={0.004} />
-        {art.ridges && <path d={art.ridges} fill="none" stroke={ink} strokeOpacity={0.16} strokeWidth={0.007} />}
+        <path d={art.outline} fill={`url(#${gid}-q)`} />
+        {lines > 0 && <path d={art.veins} fill="none" stroke={ink} strokeOpacity={f3(0.075 * lines)} strokeWidth={0.004} />}
+        {art.ridges && lines > 0 && <path d={art.ridges} fill="none" stroke={ink} strokeOpacity={f3(0.16 * lines)} strokeWidth={0.007} />}
         {/* form shading: neutral darks and lights, so any colour keeps its volume */}
         <path d={art.outline} fill={`url(#${gid}-v)`} />
         <path d={art.shade[dark]} fill="none" stroke={ink} strokeOpacity={0.07} strokeWidth={0.1} strokeLinecap="round" />
         <path d={art.outline} fill="none" stroke={ink} strokeOpacity={0.1} strokeWidth={0.12} strokeLinejoin="round" />
         <path d={art.outline} fill="none" stroke={ink} strokeOpacity={0.12} strokeWidth={0.05} strokeLinejoin="round" />
         <path d={art.bounce[dark]} fill="none" stroke={light} strokeOpacity={0.13} strokeWidth={0.022} strokeLinecap="round" />
-        <path d={art.underRim} fill="none" stroke={ink} strokeOpacity={0.16} strokeWidth={0.07} strokeLinecap="round" />
-        {art.hip && (
-          <>
-            <path d={art.hip} fill="none" stroke={ink} strokeOpacity={0.16} strokeWidth={0.008} strokeLinecap="round" />
-            <path d={art.hip} fill="none" stroke={light} strokeOpacity={0.14} strokeWidth={0.008} strokeLinecap="round" transform="translate(0 0.01)" />
-          </>
-        )}
+        <path d={art.outline} fill={`url(#${gid}-u)`} />
         <path d={art.highlight[hi]} fill="none" stroke={light} strokeOpacity={0.12} strokeWidth={0.085} strokeLinecap="round" />
         <path d={art.highlightFine[hi]} fill="none" stroke={light} strokeOpacity={0.2} strokeWidth={0.026} strokeLinecap="round" />
         <path d={art.glint[hi]} fill="none" stroke={light} strokeOpacity={0.5 * (1 - senescence * 0.8)} strokeWidth={0.011} strokeLinecap="round" />
         {/* the narrow base, where the form shading piles up into a dark cap, runs into the tendril instead */}
         {stalkColor && <circle cx={0} cy={0} r={0.2} fill={`url(#${gid}-t)`} />}
       </g>
-      <path d={art.outline} fill="none" stroke={selected ? ACCENT : pal.stroke} strokeOpacity={selected ? 1 : 0.75} strokeWidth={selected ? 0.02 : 0.0085} strokeLinejoin="round" />
+      <path d={art.outline} fill="none" stroke={selected ? ACCENT : pal.stroke} strokeOpacity={selected ? 1 : f2(0.75 * edge)} strokeWidth={selected ? 0.02 : 0.0085} strokeLinejoin="round" />
       {art.teeth && <path d={art.teeth} fill={pal.rimDark} stroke={pal.rimDark} strokeWidth={0.003} strokeLinejoin="round" />}
       <path d={art.interior} fill={pal.interior} />
       <g clipPath={`url(#${gid}-i)`}>
@@ -393,10 +403,10 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
         {/* the rim and lid shade the mouth */}
         <path d={art.interior} fill="none" stroke={ink} strokeOpacity={0.35} strokeWidth={0.03} />
       </g>
-      <path d={art.neck} fill={pal.rim} stroke={pal.rimDark} strokeWidth={0.005} strokeOpacity={0.8} strokeLinejoin="round" />
-      <path d={art.rim} fill={pal.rim} fillRule="evenodd" stroke={pal.rimDark} strokeWidth={0.005} strokeOpacity={0.8} />
-      {art.rimStripes && <path d={art.rimStripes} fill={pal.rimDark} opacity={0.42} />}
-      <path d={art.ribs} fill="none" stroke={pal.rimDark} strokeOpacity={0.45} strokeWidth={0.004} />
+      <path d={art.neck} fill={pal.rim} stroke={pal.rimDark} strokeWidth={0.005} strokeOpacity={f2(0.8 * edge)} strokeLinejoin="round" />
+      <path d={art.rim} fill={pal.rim} fillRule="evenodd" stroke={pal.rimDark} strokeWidth={0.005} strokeOpacity={f2(0.8 * edge)} />
+      {art.rimStripes && <path d={art.rimStripes} fill={pal.rimDark} opacity={f2(0.42 * (0.5 + 0.5 * lines))} />}
+      {lines > 0 && <path d={art.ribs} fill="none" stroke={pal.rimDark} strokeOpacity={f2(0.45 * lines)} strokeWidth={0.004} />}
       <path d={art.rimShine} fill="none" stroke={light} strokeOpacity={0.2} strokeWidth={0.02} strokeLinecap="round" />
       <path d={art.rimShine} fill="none" stroke={light} strokeOpacity={0.5} strokeWidth={0.007} strokeLinecap="round" />
       {art.fangs && <path d={art.fangs} fill={lighten(pal.rim, 0.25)} stroke={pal.rimDark} strokeWidth={0.004} strokeLinejoin="round" />}
@@ -404,12 +414,12 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
       <path d={lid.path} fill={lidFill} />
       <g clipPath={`url(#${gid}-l)`}>
         <path d={lid.specks} fill={pal.secondary} opacity={0.3 + 0.25 * (1 - youth)} />
-        <path d={lid.veins} fill="none" stroke={ink} strokeOpacity={0.1} strokeWidth={0.004} />
+        {lines > 0 && <path d={lid.veins} fill="none" stroke={ink} strokeOpacity={f3(0.1 * lines)} strokeWidth={0.004} />}
         <path d={lid.path} fill="none" stroke={ink} strokeOpacity={0.13} strokeWidth={0.05} />
         <path d={lid.keel} fill="none" stroke={light} strokeOpacity={0.2} strokeWidth={0.022} strokeLinecap="round" />
       </g>
-      <path d={lid.keel} fill="none" stroke={darken(lidFill, 0.45)} strokeOpacity={0.45} strokeWidth={0.005} />
-      <path d={lid.path} fill="none" stroke={darken(lidFill, 0.5)} strokeWidth={0.0075} strokeOpacity={0.8} strokeLinejoin="round" />
+      {lines > 0 && <path d={lid.keel} fill="none" stroke={darken(lidFill, 0.45)} strokeOpacity={f2(0.45 * lines)} strokeWidth={0.005} />}
+      <path d={lid.path} fill="none" stroke={darken(lidFill, 0.5)} strokeWidth={0.0075} strokeOpacity={f2(0.8 * edge)} strokeLinejoin="round" />
     </>
   );
 }
@@ -477,6 +487,8 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected, l
   const young = depthTint(mix(g.stemColor, g.leafYoungColor, 0.6), vine.depth, look.haze);
   const edge = selected ? ACCENT : darken(green, 0.4);
   const litFirst = lightDir(look).x >= 0;
+  const ink = inkOf(look);
+  const line = outlineOf(look);
   const firstBorn = segs[0].node.bornAt;
   const radii = segs.map((seg, si) => stemRadius(plant, vine, seg.node.bornAt, clock) * (si === segs.length - 1 ? 0.8 : 1));
   const r0 = stemRadius(plant, vine, firstBorn, clock) * (vine.kind === 'lateral' ? 0.9 : 1.12);
@@ -532,7 +544,9 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected, l
     const dim = litFirst ? b : a;
     const inset = (side: Vec[], f: number): string => smoothPath(side.map((p, i) => ({ x: pts[i].x + (p.x - pts[i].x) * f, y: pts[i].y + (p.y - pts[i].y) * f })), false, f1);
     const wood = smoothstep(7, 42, clock - seg.node.bornAt) * (0.68 + 0.16 * ((hashOf(seg.node.id) % 100) / 100));
-    const body = mix(green, woody, wood);
+    // the fill changes evenly along the stem: a colour of its own per internode shows as a line at every joint
+    const woodFill = smoothstep(7, 42, clock - seg.node.bornAt) * 0.76;
+    const body = mix(green, woody, woodFill);
     const rTip = r;
     const age = clock - seg.node.bornAt;
     const sr = rngFor(plant.seed, seg.node.id, 'stem');
@@ -606,14 +620,14 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected, l
           <path d={polyPath(a, false, f1) + polyPath(b, false, f1)} fill="none" stroke={edge} strokeWidth={selected ? 1.4 : 0.6} strokeLinecap="round" strokeLinejoin="round" />
         ) : (
           <>
-            <path d={polyPath(lit, false, f1)} fill="none" stroke={edge} strokeOpacity={0.5} strokeWidth={0.4} strokeLinecap="round" strokeLinejoin="round" />
-            <path d={polyPath(dim, false, f1)} fill="none" stroke={edge} strokeWidth={0.75} strokeLinecap="round" strokeLinejoin="round" />
+            <path d={polyPath(lit, false, f1)} fill="none" stroke={edge} strokeOpacity={f2(0.5 * line)} strokeWidth={0.4} strokeLinecap="round" strokeLinejoin="round" />
+            <path d={polyPath(dim, false, f1)} fill="none" stroke={edge} strokeOpacity={f2(line)} strokeWidth={0.75} strokeLinecap="round" strokeLinejoin="round" />
           </>
         )}
-        {fine && bark && <path d={bark} fill="none" stroke="#3d3222" strokeOpacity={f2(0.3 * wood)} strokeWidth={0.5} strokeLinecap="round" />}
+        {fine && bark && <path d={bark} fill="none" stroke="#3d3222" strokeOpacity={f2(0.3 * wood * ink)} strokeWidth={0.5} strokeLinecap="round" />}
         <path d={inset(dim, 0.55)} fill="none" stroke="#1c2414" strokeOpacity={0.22} strokeWidth={f1(Math.max(0.8, r * 0.55))} />
         <path d={inset(lit, 0.4)} fill="none" stroke={lighten(green, 0.6)} strokeOpacity={0.34} strokeWidth={f1(Math.max(0.7, r * 0.3))} />
-        {crease && <path d={crease} fill="none" stroke={darken(body, 0.5)} strokeOpacity={0.24} strokeWidth={0.6} strokeLinecap="round" />}
+        {crease && <path d={crease} fill="none" stroke={darken(body, 0.5)} strokeOpacity={f2(0.24 * ink)} strokeWidth={0.6} strokeLinecap="round" />}
         {scar && fine && <path d={scar} fill="#4a3c29" fillOpacity={0.34} />}
         {isLast && vine.pruned && whole && (
           <path d={`M${f1(seg.p3.x - cut.x)} ${f1(seg.p3.y - cut.y)}L${f1(seg.p3.x + cut.x)} ${f1(seg.p3.y + cut.y)}`} stroke="#e6dcc0" strokeWidth={Math.max(1.4, rTip * 0.7)} strokeLinecap="round" />

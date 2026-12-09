@@ -828,6 +828,7 @@ export function App() {
               />
               <Slider label="Shadows" min={0} max={2.5} step={0.05} value={look.shadow} onChange={(v) => setLook((l) => ({ ...l, shadow: v }))} />
               <Slider label="Colour variation" min={0} max={1} step={0.05} value={look.variation} onChange={(v) => setLook((l) => ({ ...l, variation: v }))} />
+                <Slider label="Line work" min={0} max={1} step={0.05} value={look.lines} onChange={(v) => setLook((l) => ({ ...l, lines: v }))} />
               <Slider label="Depth haze" min={0} max={2} step={0.05} value={look.haze} onChange={(v) => setLook((l) => ({ ...l, haze: v }))} />
               <Slider
                 label="Detail"

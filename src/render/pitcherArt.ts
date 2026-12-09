@@ -55,6 +55,8 @@ export interface PitcherStaticArt {
   /** The fluid seen dimly through the wall, and its surface line. */
   liquid: string;
   liquidLine: string;
+  /** Height (y, artwork units) of the fluid's surface on the centreline. */
+  liquidTop: number;
   /** Shadow the peristome casts on the body just below it. */
   underRim: string;
   /** x range of the body, for the volume gradient. */
@@ -402,6 +404,7 @@ export function pitcherStaticArt(p: Pitcher, seed: number): PitcherStaticArt {
     glint: [band(-0.46, 0.56, 0.72, 5), band(0.46, 0.56, 0.72, 5)],
     liquid,
     liquidLine,
+    liquidTop: g.center[li].y,
     underRim,
     left,
     right,
