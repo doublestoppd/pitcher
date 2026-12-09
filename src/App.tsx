@@ -23,7 +23,6 @@ import { BACKDROP_STYLES } from './render/Backdrop';
 import { PlantScene } from './render/PlantScene';
 import type { SceneHandle } from './render/PlantScene';
 import { download, shareOrDownload, svgToPng } from './render/exporters';
-import { paintVariation, variationReach } from './render/variation';
 import { Gallery } from './ui/Gallery';
 import { Inspector } from './ui/Inspector';
 import { Specimens } from './ui/Specimens';
@@ -632,10 +631,7 @@ export function App() {
     try {
       // phones refuse very large canvases: keep the picture under about eight million pixels
       const scale = Math.min(2, Math.sqrt(8e6 / Math.max(1, out.width * out.height)));
-      // the same colour-variation field as on screen, fading out around the plant (the picture has 30 units of margin)
-      const paint = (ctx: CanvasRenderingContext2D, w: number, h: number, k: number): void =>
-        paintVariation(ctx, w, h, out.x, out.y, k, look.variation, { cx: w / 2, cy: h / 2, rx: variationReach(out.width / 2 - 30) * k, ry: variationReach(out.height / 2 - 30) * k });
-      const how = await shareOrDownload(`nepenthes-${plant.seed}.png`, await svgToPng(out.svg, out.width, out.height, scale, paint), 'My Nepenthes');
+      const how = await shareOrDownload(`nepenthes-${plant.seed}.png`, await svgToPng(out.svg, out.width, out.height, scale), 'My Nepenthes');
       if (how === 'downloaded') flash('Picture saved to your downloads.');
     } catch (err) {
       flash(`PNG export failed: ${(err as Error).message}`);

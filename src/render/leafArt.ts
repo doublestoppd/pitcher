@@ -39,7 +39,7 @@ export interface LeafArt {
   colors: { near: string; far: string; stroke: string; midrib: string; vein: string; sheen: string };
 }
 
-export function leafColors(genome: Genome, leaf: Leaf, age: number, look: Look = DEFAULT_LOOK, decline = 0): LeafArt['colors'] {
+export function leafColors(genome: Genome, leaf: Leaf, age: number, look: Look = DEFAULT_LOOK, decline = 0, vary?: (hex: string) => string): LeafArt['colors'] {
   const youth = 1 - smoothstep(1.2, 6.5, age);
   let base = adjust(genome.leafColor, leaf.hueShift, 0, leaf.lightShift);
   base = mix(base, genome.leafYoungColor, youth * 0.8);
@@ -53,12 +53,15 @@ export function leafColors(genome: Genome, leaf: Leaf, age: number, look: Look =
   // blades lying square to the light are brighter than those seen along it
   base = adjust(base, 0, 0, (facingLight(look, leaf.angle) - 0.62) * 0.075);
   base = depthTint(base, leaf.depth, look.haze);
+  // the colour-variation field where this leaf grows (see ./variation)
+  if (vary) base = vary(base);
+  const v = vary ?? ((hex: string) => hex);
   return {
     near: lighten(base, 0.07),
     far: darken(base, 0.16),
     stroke: darken(base, 0.42),
     // new growth is flushed red, and on some plants midribs and tendrils stay reddish for life
-    midrib: depthTint(mix(mix(genome.tendrilColor, lighten(base, 0.5), 0.45), '#b4554a', (hashString(genome.leafColor) % 3 === 0 ? 0.3 : 0.04) + youth * 0.3) , leaf.depth, look.haze),
+    midrib: v(depthTint(mix(mix(genome.tendrilColor, lighten(base, 0.5), 0.45), '#b4554a', (hashString(genome.leafColor) % 3 === 0 ? 0.3 : 0.04) + youth * 0.3) , leaf.depth, look.haze)),
     vein: darken(base, 0.3),
     sheen: lighten(base, 0.55),
   };

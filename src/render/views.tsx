@@ -9,6 +9,7 @@ import { nearestSupport, supportRails } from '../engine/supports';
 import type { ChainPose } from '../engine/pose';
 import type { Leaf, Pitcher, PitcherAppearance, Plant, Vec, Vine } from '../engine/types';
 import { buildLeafArt, leafColors } from './leafArt';
+import { type Vary, varyAt, varyFor } from './variation';
 import { DEFAULT_LOOK, castShadow, inkOf, lightDir, outlineOf } from './look';
 import type { Look } from './look';
 import { bow, ovalPath, signed, unit } from './organic';
@@ -62,18 +63,20 @@ interface LeafProps {
 export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected, look = DEFAULT_LOOK, lod = 0, shadeId, wear = 0, fine = true }: LeafProps) {
   const clock = clockKey === SETTLED ? leaf.bornAt + SETTLED_AGE : clockKey;
   const c = chainPose(plant, leaf, clock);
-  const colors = leafColors(plant.genome, leaf, clock - leaf.bornAt, look, c.leafDecline);
+  const vary = varyAt(look, c.base.x, c.base.y);
+  const colors = leafColors(plant.genome, leaf, clock - leaf.bornAt, look, c.leafDecline, vary);
   const vine = plant.vines[leaf.vineId];
   const node = plant.nodes[leaf.nodeId];
   const stemR = vine && node ? stemRadius(plant, vine, node.bornAt, clock) : 0;
   const art = buildLeafArt(c.leafGeom, leaf, colors, c.tendrilWidths ? c.tendrilWidths[0] : 0.3, stemR, wear);
   // the sheath is stem-coloured where it wraps the node and runs into the midrib colour
-  const claspFill = mix(depthTint(plant.genome.stemColor, leaf.depth, look.haze), colors.midrib, 0.72);
+  const claspFill = mix(vary(depthTint(plant.genome.stemColor, leaf.depth, look.haze)), colors.midrib, 0.72);
   const claspId = `${shadeId ?? 'ls'}-c-${leaf.id}`;
   // The stem's own colour at this node (as VineView mixes it, without its light and shade): the sheath starts
   // in it, mostly opaque, so over the stem it merges and over a neighbouring leaf it still reads as stem.
-  const stemGreen = depthTint(plant.genome.stemColor, vine?.depth ?? leaf.depth, look.haze);
-  const stemWood = depthTint(mix(plant.genome.stemColor, '#6d5a41', 0.72), vine?.depth ?? leaf.depth, look.haze);
+  const stemVary = vine ? varyFor(look, vine.id) : vary;
+  const stemGreen = stemVary(depthTint(plant.genome.stemColor, vine?.depth ?? leaf.depth, look.haze));
+  const stemWood = stemVary(depthTint(mix(plant.genome.stemColor, '#6d5a41', 0.72), vine?.depth ?? leaf.depth, look.haze));
   const stemAt = mix(stemGreen, stemWood, node ? smoothstep(7, 42, clock - node.bornAt) * 0.76 : 0);
   const ld = lightDir(look);
   const reach = (4.1 + 2.2 * leaf.depth) * Math.min(1.6, 0.4 + look.shadow * 0.6);
@@ -200,7 +203,7 @@ export const TendrilView = memo(function TendrilView({ plant, leaf, clockKey, se
       wrap += `M${f1(ox - nx * 3.1)} ${f1(oy - ny * 3.1)}Q${f1(ox + hit.tangent.x * up * 1.5)} ${f1(oy + hit.tangent.y * up * 1.5)} ${f1(ox + nx * 3.1 + hit.tangent.x * up * 2)} ${f1(oy + ny * 3.1 + hit.tangent.y * up * 2)}`;
     }
   }
-  const col = leafColors(plant.genome, leaf, clock - leaf.bornAt, look, Math.max(c.leafDecline, c.pitcherDecline * 0.8)).midrib;
+  const col = leafColors(plant.genome, leaf, clock - leaf.bornAt, look, Math.max(c.leafDecline, c.pitcherDecline * 0.8), varyAt(look, c.base.x, c.base.y)).midrib;
   const body = (
     <path
       data-oid={wrap ? undefined : c.tendril.id}
@@ -271,12 +274,14 @@ interface ArtworkProps {
   lod?: number;
   /** Colour of the tendril this pitcher hangs from: its base runs into that colour where the two meet. */
   stalkColor?: string;
+  /** The colour-variation field where this pitcher's leaf grows (see ./variation). */
+  vary?: Vary;
 }
 
 /** The layered pitcher artwork in unit asset space (no transform of its own). */
-export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth, lidOpen, senescence, selected, gid, look = DEFAULT_LOOK, lod = 0, stalkColor }: ArtworkProps) {
+export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth, lidOpen, senescence, selected, gid, look = DEFAULT_LOOK, lod = 0, stalkColor, vary }: ArtworkProps) {
   const art = pitcherStaticArt(pitcher, seed);
-  const pal = pitcherPalette(appearance, tendrilColor, youth, senescence, pitcher.depth, look.haze);
+  const pal = pitcherPalette(appearance, tendrilColor, youth, senescence, pitcher.depth, look.haze, vary);
   const ld = lightDir(look);
   const lid = lidArt(pitcher, lidOpen, seed);
   // the artwork is mirrored by `facing`, so the lit side is chosen in world terms
@@ -428,6 +433,8 @@ export const PitcherView = memo(function PitcherView({ plant, leaf, pitcher, app
   const clock = clockKey === SETTLED ? leaf.bornAt + SETTLED_AGE : clockKey;
   const c = chainPose(plant, leaf, clock);
   if (!c.matrix || !c.dev) return null;
+  // the whole chain (leaf, tendril, pitcher) takes the field where the leaf grows from
+  const vary = varyAt(look, c.base.x, c.base.y);
   const common = { 'data-oid': pitcher.id, 'data-kind': 'pitcher', 'data-anim': `pitcher:${leaf.id}`, transform: matToSvg(c.matrix), opacity: fadeOut(c.pitcherDecline) };
 
   // Hand-drawn replacement path: an image asset is placed by its bounding box and anchors.
@@ -454,7 +461,8 @@ export const PitcherView = memo(function PitcherView({ plant, leaf, pitcher, app
         gid={domId(uid, pitcher.id)}
         look={look}
         lod={lod}
-        stalkColor={lod > 0 ? undefined : leafColors(plant.genome, leaf, clock - leaf.bornAt, look, Math.max(c.leafDecline, c.pitcherDecline * 0.8)).midrib}
+        stalkColor={lod > 0 ? undefined : leafColors(plant.genome, leaf, clock - leaf.bornAt, look, Math.max(c.leafDecline, c.pitcherDecline * 0.8), vary).midrib}
+        vary={vary}
       />
     </g>
   );
@@ -482,9 +490,10 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected, l
   const segs = vineSegmentsAt(plant, vine, clock);
   if (!segs.length) return null;
   const g = plant.genome;
-  const green = depthTint(g.stemColor, vine.depth, look.haze);
-  const woody = depthTint(mix(g.stemColor, '#6d5a41', 0.72), vine.depth, look.haze);
-  const young = depthTint(mix(g.stemColor, g.leafYoungColor, 0.6), vine.depth, look.haze);
+  const vary = varyFor(look, vine.id);
+  const green = vary(depthTint(g.stemColor, vine.depth, look.haze));
+  const woody = vary(depthTint(mix(g.stemColor, '#6d5a41', 0.72), vine.depth, look.haze));
+  const young = vary(depthTint(mix(g.stemColor, g.leafYoungColor, 0.6), vine.depth, look.haze));
   const edge = selected ? ACCENT : darken(green, 0.4);
   const litFirst = lightDir(look).x >= 0;
   const ink = inkOf(look);

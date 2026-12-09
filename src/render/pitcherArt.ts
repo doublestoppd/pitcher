@@ -492,21 +492,21 @@ export interface PitcherPalette {
 }
 
 /** Effective colours after youth, senescence and depth are taken into account. */
-export function pitcherPalette(a: PitcherAppearance, tendrilColor: string, youth: number, senescence: number, depth: number, haze = 1): PitcherPalette {
+export function pitcherPalette(a: PitcherAppearance, tendrilColor: string, youth: number, senescence: number, depth: number, haze = 1, vary: (hex: string) => string = (hex) => hex): PitcherPalette {
   const fresh = lighten(mix(tendrilColor, '#b9c58a', 0.5), 0.1);
   const brown = '#7a6444';
-  const tone = (hex: string, y = 1): string => depthTint(mix(mix(hex, fresh, youth * 0.6 * y), brown, senescence * 0.75), depth, haze);
+  const tone = (hex: string, y = 1): string => vary(depthTint(mix(mix(hex, fresh, youth * 0.6 * y), brown, senescence * 0.75), depth, haze));
   const body = tone(a.body);
   return {
     body,
-    bodyLow: depthTint(mix(mix(a.body, tendrilColor, 0.45 + youth * 0.3), brown, senescence * 0.6), depth, haze),
+    bodyLow: vary(depthTint(mix(mix(a.body, tendrilColor, 0.45 + youth * 0.3), brown, senescence * 0.6), depth, haze)),
     bodyHigh: tone(mix(a.body, a.secondary, 0.22)),
     secondary: tone(a.secondary, 0.8),
     rim: tone(a.rim),
     rimDark: darken(tone(a.rim), 0.4),
     lid: tone(a.lid),
     lidUnder: lighten(tone(mix(a.lid, a.body, 0.35)), 0.28),
-    interior: depthTint(mix(darken(a.body, 0.72), '#2a1818', 0.35), depth * 0.5, haze),
+    interior: vary(depthTint(mix(darken(a.body, 0.72), '#2a1818', 0.35), depth * 0.5, haze)),
     backWall: lighten(tone(a.body), 0.25),
     stroke: darken(body, 0.5),
     wing: darken(tone(a.body), 0.12),

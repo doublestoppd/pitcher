@@ -25,7 +25,6 @@ import { bendMatrices } from './bend';
 import { drawOrder, pieceKey } from './drawOrder';
 import { DEFAULT_LOOK, gustAt, hasWindows, lightDir } from './look';
 import type { Look } from './look';
-import { TILE_WORLD, variationFade, variationReach, variationTile } from './variation';
 import { LeafShadeDefs, LeafView, PitcherView, PotView, SETTLED, TendrilView, VineView, leafTransform, tendrilPath } from './views';
 
 export interface SceneHandle {
@@ -168,9 +167,6 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   const svgRef = useRef<SVGSVGElement>(null);
   const worldRef = useRef<SVGGElement>(null);
   const farRef = useRef<SVGSVGElement>(null);
-  const tintRef = useRef<HTMLDivElement>(null);
-  /** The plant's own bounds (no supports), for the colour-variation field. */
-  const tintBox = useRef(plantBounds(plant, false));
   const lifeRef = useRef<SVGGElement>(null);
   const lifeWorldRef = useRef<SVGGElement>(null);
   const lifeSvgRef = useRef<SVGSVGElement>(null);
@@ -261,38 +257,6 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   const farScale = useRef(0);
   const farSettle = useRef(0);
   useEffect(() => () => window.clearTimeout(farSettle.current), []);
-  /** Where the colour-variation layer lies: its top left corner in the world, and the world units one of its pixels covers. */
-  const tintAt = useRef({ x: 0, y: 0, f: 1 });
-  const tintPut = useRef<{ el: HTMLElement | null; was: Record<string, string> }>({ el: null, was: {} });
-  /**
-   * Paint the colour-variation layer for the plant as it now stands: a box round an ellipse about the plant
-   * (with room to spare), the field tiled in it from the world's origin and fading to nothing at the
-   * ellipse's edge. The field is all soft shapes, so the layer is kept small and stretched.
-   */
-  const layTint = (): void => {
-    const tint = tintRef.current;
-    if (!tint) return;
-    const b = tintBox.current;
-    const rx = variationReach((b.maxX - b.minX) / 2);
-    const ry = variationReach((b.maxY - b.minY) / 2);
-    const x = (b.minX + b.maxX) / 2 - rx;
-    const y = (b.minY + b.maxY) / 2 - ry;
-    const f = Math.max(1, (Math.max(rx, ry) * 2) / 900);
-    tintAt.current = { x, y, f };
-    // (each is written only when it has changed: the picture is a long data URL, costly for the browser to read again)
-    if (tintPut.current.el !== tint) tintPut.current = { el: tint, was: {} };
-    const was = tintPut.current.was;
-    const put = (name: 'width' | 'height' | 'backgroundImage' | 'backgroundSize' | 'backgroundPosition', value: string): void => {
-      if (was[name] === value) return;
-      was[name] = value;
-      tint.style[name] = value;
-    };
-    put('width', `${((rx * 2) / f).toFixed(1)}px`);
-    put('height', `${((ry * 2) / f).toFixed(1)}px`);
-    put('backgroundImage', `${variationFade()}, url(${tint.dataset.tile})`);
-    put('backgroundSize', `auto, ${(TILE_WORLD / f).toFixed(2)}px`);
-    put('backgroundPosition', `0 0, ${(-x / f).toFixed(2)}px ${(-y / f).toFixed(2)}px`);
-  };
   /** The furthest out the camera may zoom: the view never takes in more than the room. */
   const minZoom = useRef(0.05);
   /** Keep the camera inside the room: no zooming out past its walls, no panning beyond them. */
@@ -413,13 +377,6 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
           far.style.transform = `translate(${(now.x + roomRef.current.x0 * now.k).toFixed(2)}px, ${(now.y + roomRef.current.y0 * now.k).toFixed(2)}px) scale(${((now.k * roomRef.current.scale) / want).toFixed(5)})`;
         }, 220);
       far.style.transform = `translate(${(c.x + r.x0 * c.k).toFixed(2)}px, ${(c.y + r.y0 * c.k).toFixed(2)}px) scale(${(target / farScale.current).toFixed(5)})`;
-    }
-    // the colour-variation field is fixed to the world: it moves and scales with the plant
-    const tint = tintRef.current;
-    if (tint) {
-      // the layer is painted once (see `layTint`); the camera only moves and stretches it, which the compositor does without repainting
-      const t = tintAt.current;
-      tint.style.transform = `translate(${(c.x + t.x * c.k).toFixed(2)}px, ${(c.y + t.y * c.k).toFixed(2)}px) scale(${(c.k * t.f).toFixed(5)})`;
     }
     syncView();
   };
@@ -1220,14 +1177,6 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   }
 
   const plain = look.backdrop === 'paper';
-  // only the lab's own scene gets the field: a dozen gallery cards would each pay for a blend
-  const tintUrl = interactive && look.variation > 0 ? (variationTile()?.url ?? null) : null;
-  useLayoutEffect(() => {
-    tintBox.current = plantBounds(plant, false);
-    layTint();
-    if (tintUrl) applyCamera();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tintUrl, plant, version]);
   return (
     <div ref={boxRef} style={{ position: 'absolute', inset: 0, overflow: 'hidden', isolation: 'isolate', background: plain ? PAPER : WALL }}>
       {!plain && <FarBackdrop ref={farRef} style={look.backdrop} seed={plant.seed} uid={uid} fromLeft={lightDir(look).x >= 0} light={skyLight} warm={skyWarm} />}
@@ -1273,13 +1222,6 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
             <g ref={lifeRef} />
           </g>
         </svg>
-      )}
-      {tintUrl && (
-        <div
-          ref={tintRef}
-          data-tile={tintUrl}
-          style={{ position: 'absolute', left: 0, top: 0, transformOrigin: '0 0', willChange: 'transform', pointerEvents: 'none', mixBlendMode: 'soft-light', opacity: Math.min(1, look.variation) * (0.3 + 0.7 * skyLight), backgroundRepeat: 'no-repeat, repeat' }}
-        />
       )}
       {/* night in a room with windows: the whole picture dims and cools; dawn and dusk warm it a little */}
       {windows && (skyLight < 0.99 || skyWarm > 0.02) && (

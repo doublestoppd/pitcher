@@ -1,15 +1,19 @@
-import { rngFor } from '../engine/rng';
+import { hexToRgb, rgbToHex } from '../engine/color';
+import { hashString, rngFor } from '../engine/rng';
+import type { Look } from './look';
 
 /**
- * Colour variation: one soft field of warm, cool, light and dark patches laid
- * over the whole picture with a soft-light blend. Organs that would otherwise
- * be exactly the same green drift a little apart depending on where they are,
- * which is most of what makes a drawn plant look grown rather than stamped.
+ * Colour variation: one soft field of warm, cool, light and dark patches.
+ * Every organ takes the field's colour at the place it grows from and has it
+ * mixed into its own colours with a soft-light blend, so organs that would
+ * otherwise be exactly the same green drift a little apart depending on where
+ * they are, which is most of what makes a drawn plant look grown rather than
+ * stamped.
  *
- * It is a single small bitmap, drawn once and tiled. It is anchored to the
- * world (it pans and zooms with the plant, so it never reads as dirt on the
- * glass) and the browser blends it on the compositor: the plant's own drawing
- * is not touched and costs nothing extra to repaint.
+ * The field is a single small bitmap, drawn once and only ever read. Nothing
+ * is laid over the picture: the variation is in the plant's own colours, so
+ * the room, the pot and the stand are untouched, a saved picture carries it
+ * without any extra step, and it costs nothing while the plant moves.
  */
 
 /** Side of the tile in pixels, and the world units one tile covers. */
@@ -21,29 +25,16 @@ export const TILE_WORLD = 860;
 // on the pale wall behind the plant.
 const HUES = ['#e39a2f', '#d9772f', '#c4cf2e', '#e6c22a', '#2a93a3', '#2f8f8a', '#2fa36a', '#9fbf3a', '#3f86a8'];
 
-/** How far along the fade ellipse's radius the field is still at full strength. */
-const FADE_FROM = 0.55;
+let tile: Uint8ClampedArray | null | undefined;
 
-let tile: { canvas: HTMLCanvasElement; url: string } | null | undefined;
-
-/**
- * A CSS background layer that covers the field with neutral grey toward the edge of its box, so the
- * empty wall and table keep their plain colour: clear in the middle of the ellipse that fills the
- * box, grey at its edge and beyond.
- */
-export const variationFade = (): string => `radial-gradient(ellipse closest-side at 50% 50%, rgba(128,128,128,0) ${Math.round(FADE_FROM * 100)}%, rgb(128,128,128) 100%)`;
-
-/** Radius of that ellipse along one axis, from half the plant's extent on it (world units in, world units out). */
-export const variationReach = (half: number): number => (half + 40) * 1.3;
-
-/** The tile, made on first use (null where there is no canvas, as in the tests). */
-export function variationTile(): { canvas: HTMLCanvasElement; url: string } | null {
+/** The tile's pixels, made on first use (null where there is no canvas, as in the tests). */
+function variationTile(): Uint8ClampedArray | null {
   if (tile !== undefined) return tile;
   tile = null;
   if (typeof document === 'undefined') return tile;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = TILE_PX;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return tile;
   // mid grey leaves what is beneath unchanged
   ctx.fillStyle = '#808080';
@@ -68,57 +59,48 @@ export function variationTile(): { canvas: HTMLCanvasElement; url: string } | nu
   for (let i = 0; i < 46; i++) blob(r.next() * TILE_PX, r.next() * TILE_PX, 26 + r.next() * 44, HUES[Math.floor(r.next() * HUES.length)], 0.3 + r.next() * 0.25);
   for (let i = 0; i < 34; i++) blob(r.next() * TILE_PX, r.next() * TILE_PX, 14 + r.next() * 30, r.next() < 0.5 ? '#ffffff' : '#000000', 0.1 + r.next() * 0.1);
   ctx.globalAlpha = 1;
-  tile = { canvas, url: canvas.toDataURL('image/png') };
+  try {
+    tile = ctx.getImageData(0, 0, TILE_PX, TILE_PX).data;
+  } catch {
+    tile = null;
+  }
   return tile;
 }
 
-/**
- * Lay the same field over a finished picture (the photo export), so a saved
- * picture matches the screen. `x`, `y` are the world coordinates of the
- * picture's top left corner, `k` its pixels per world unit, and `fade` the
- * same ellipse the screen uses (centre and radii in picture pixels).
- */
-export function paintVariation(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  x: number,
-  y: number,
-  k: number,
-  strength: number,
-  fade?: { cx: number; cy: number; rx: number; ry: number },
-): void {
-  const t = variationTile();
-  if (!t || strength <= 0) return;
-  // the field is all soft shapes, so it is built small and stretched: a second full-size canvas could cost a phone 30 MB
-  const q = Math.min(1, 1024 / Math.max(width, height));
-  const small = document.createElement('canvas');
-  small.width = Math.max(1, Math.round(width * q));
-  small.height = Math.max(1, Math.round(height * q));
-  const sc = small.getContext('2d');
-  if (!sc) return;
-  const pattern = sc.createPattern(t.canvas, 'repeat');
-  if (!pattern) return;
-  const s = (TILE_WORLD * k * q) / TILE_PX;
-  pattern.setTransform(new DOMMatrix([s, 0, 0, s, -x * k * q, -y * k * q]));
-  sc.fillStyle = pattern;
-  sc.fillRect(0, 0, small.width, small.height);
-  if (fade) {
-    sc.save();
-    sc.translate(fade.cx * q, fade.cy * q);
-    sc.scale(fade.rx * q, fade.ry * q);
-    const g = sc.createRadialGradient(0, 0, 0, 0, 0, 1);
-    g.addColorStop(FADE_FROM, 'rgba(128,128,128,0)');
-    g.addColorStop(1, 'rgb(128,128,128)');
-    sc.fillStyle = g;
-    // far larger than the picture in these units: beyond the last stop the gradient stays grey
-    sc.fillRect(-1e4, -1e4, 2e4, 2e4);
-    sc.restore();
-  }
-  ctx.save();
-  ctx.globalCompositeOperation = 'soft-light';
-  ctx.globalAlpha = Math.min(1, strength);
-  ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(small, 0, 0, width, height);
-  ctx.restore();
+/** One channel of the soft-light blend (both 0..1), as CSS and canvas define it. */
+function softLight(b: number, s: number): number {
+  if (s <= 0.5) return b - (1 - 2 * s) * b * (1 - b);
+  const d = b <= 0.25 ? ((16 * b - 12) * b + 4) * b : Math.sqrt(b);
+  return b + (2 * s - 1) * (d - b);
 }
+
+/** Changes a colour as the field does at one place. */
+export type Vary = (hex: string) => string;
+
+const same: Vary = (hex) => hex;
+
+/** The field at a world position, as a function to pass each of an organ's colours through. */
+export function varyAt(look: Look, x: number, y: number): Vary {
+  const t = look.variation > 0 ? variationTile() : null;
+  if (!t) return same;
+  const wrap = (v: number): number => (((Math.floor((v / TILE_WORLD) * TILE_PX) % TILE_PX) + TILE_PX) % TILE_PX);
+  const i = (wrap(y) * TILE_PX + wrap(x)) * 4;
+  const r = t[i] / 255;
+  const g = t[i + 1] / 255;
+  const b = t[i + 2] / 255;
+  const k = Math.min(1, look.variation);
+  return (hex) => {
+    const c = hexToRgb(hex);
+    const ch = (v: number, s: number): number => {
+      const u = v / 255;
+      return (u + (softLight(u, s) - u) * k) * 255;
+    };
+    return rgbToHex({ r: ch(c.r, r), g: ch(c.g, g), b: ch(c.b, b) });
+  };
+}
+
+/**
+ * The field for something that has no one place (a whole stem): a spot chosen by its name, so it keeps
+ * its tint however it grows.
+ */
+export const varyFor = (look: Look, id: string): Vary => varyAt(look, hashString(id, 11) % 4096, hashString(id, 23) % 4096);

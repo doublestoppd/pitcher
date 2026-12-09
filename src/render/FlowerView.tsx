@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import { depthTint, mix } from '../engine/color';
+import { varyAt } from './variation';
 import { f1, f2, fromAngle, ribbonOutline, smoothPath, smoothstep } from '../engine/geometry';
 import { nodePoseAt } from '../engine/pose';
 import type { Flower, Plant, Vec } from '../engine/types';
@@ -54,9 +55,10 @@ export const FlowerView = memo(function FlowerView({ plant, flower: f, clockKey,
   const age = clock - f.bornAt;
   const wither = smoothstep(f.lifespan - 9, f.lifespan - 3, age);
   const fade = age > f.lifespan - 1.5 ? Math.max(0, (f.lifespan - age) / 1.5) : 1;
-  const stalkCol = depthTint(mix(mix(plant.genome.stemColor, plant.genome.leafYoungColor, 0.5), '#7a5f3c', wither * 0.85), f.depth, look.haze);
-  const tepal = depthTint(mix(f.color, '#5b4630', wither * 0.8), f.depth, look.haze);
-  const heart = depthTint(mix(f.sex === 'male' ? '#e6c84c' : '#9bb05a', '#6b5636', wither), f.depth, look.haze);
+  const vary = varyAt(look, pts[0].x, pts[0].y);
+  const stalkCol = vary(depthTint(mix(mix(plant.genome.stemColor, plant.genome.leafYoungColor, 0.5), '#7a5f3c', wither * 0.85), f.depth, look.haze));
+  const tepal = vary(depthTint(mix(f.color, '#5b4630', wither * 0.8), f.depth, look.haze));
+  const heart = vary(depthTint(mix(f.sex === 'male' ? '#e6c84c' : '#9bb05a', '#6b5636', wither), f.depth, look.haze));
   const n = pts.length;
   const widths = pts.map((_, i) => 2.1 - 1.5 * (i / (n - 1)));
   // the stalk grows out of the stem: a rounded foot instead of a cut end, and smooth sides
