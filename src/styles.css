@@ -11,7 +11,7 @@
   --accent: #5d7a4a;
   --accent-dark: #4d6a3c;
   --accent-2: #b5633c;
-  --glass: rgba(240, 235, 223, 0.9);
+  --glass: rgba(240, 235, 223, 0.94); /* no backdrop blur: over a scene that moves on every frame it is paid for on every frame */
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
   font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -37,7 +37,7 @@ button { touch-action: manipulation; user-select: none; -webkit-user-select: non
 .title h1 { font-family: Georgia, 'Iowan Old Style', serif; font-size: 20px; font-weight: 600; margin: 0; letter-spacing: 0.01em; }
 .title span { color: #5f5a4c; font-size: 13px; }
 
-.chip { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border-radius: 999px; background: var(--glass); border: 1px solid var(--line); cursor: pointer; white-space: nowrap; box-shadow: 0 1px 6px rgba(60, 50, 30, 0.12); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.chip { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border-radius: 999px; background: var(--glass); border: 1px solid var(--line); cursor: pointer; white-space: nowrap; box-shadow: 0 1px 6px rgba(60, 50, 30, 0.12); }
 .chip:hover { background: #fff; }
 .corner { position: absolute; right: 12px; top: calc(10px + var(--safe-t)); z-index: 3; }
 
@@ -53,7 +53,7 @@ button { touch-action: manipulation; user-select: none; -webkit-user-select: non
 .toast button.bare { border: 0; background: none; padding: 0 4px; }
 .toast.pick span { flex: 1; min-width: 0; }
 
-.dock { width: 100%; padding: 10px; border-radius: 22px; background: var(--glass); border: 1px solid var(--line); box-shadow: 0 4px 18px rgba(60, 50, 30, 0.18); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); display: flex; flex-direction: column; gap: 8px; }
+.dock { width: 100%; padding: 10px; border-radius: 22px; background: var(--glass); border: 1px solid var(--line); box-shadow: 0 4px 18px rgba(60, 50, 30, 0.18); display: flex; flex-direction: column; gap: 8px; }
 .dock button { border: 0; background: none; cursor: pointer; padding: 0 6px; }
 .dock-main { display: grid; grid-template-columns: 1fr 1.5fr 1fr; gap: 8px; align-items: stretch; }
 .dock .dock-side { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 60px; border-radius: 16px; background: rgba(255, 255, 255, 0.55); border: 1px solid var(--line); font-size: 13px; }

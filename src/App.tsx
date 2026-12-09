@@ -317,9 +317,12 @@ export function App() {
       // Growth is redrawn in steps too small to see (a hundredth of a plastochron moves a growing leaf a fraction
       // of a pixel) and at most 30 times a second: redrawing the whole plant on every frame starves its sway.
       const now = plantRef.current.clock;
-      if (dbg || (Math.abs(now - shown.current) >= 0.01 && ms - drawn >= 32)) {
+      // A redraw that takes long (a big plant, a slow phone) is also given room: at least two and a half times
+      // its own cost between one and the next, so that most frames are left for sway and for the player's hand.
+      if (dbg || (Math.abs(now - shown.current) >= 0.01 && ms - drawn >= Math.max(32, drawCost.current * 2.5))) {
         shown.current = now;
         drawn = ms;
+        drawAsked.current = performance.now();
         setClock(now);
       }
       raf = requestAnimationFrame(tick);
@@ -337,6 +340,14 @@ export function App() {
   const autoRef = useRef(auto);
   autoRef.current = auto;
   const shown = useRef(plant.clock);
+  /** How long the last redraw of the growing plant took (ms), measured from asking for it to its being laid out. */
+  const drawCost = useRef(0);
+  const drawAsked = useRef(0);
+  useLayoutEffect(() => {
+    if (!drawAsked.current) return;
+    drawCost.current = drawCost.current * 0.5 + (performance.now() - drawAsked.current) * 0.5;
+    drawAsked.current = 0;
+  }, [clock]);
   /** Give the plant the growth it is owed, a little each frame so a long absence does not freeze the page. */
   const pay = useCallback((): void => {
     const p = plantRef.current;

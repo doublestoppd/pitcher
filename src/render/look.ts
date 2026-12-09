@@ -25,7 +25,7 @@ export interface Look {
   lines: number;
   /** Colour variation laid over the whole picture (0 = none, 1 = the default; see render/variation). */
   variation: number;
-  /** 0.3..1: below 1, organs switch to their simplified drawings sooner and sway updates at half rate (faster, plainer). */
+  /** 0.3..1: below 1, organs switch to their simplified drawings sooner (faster, plainer). */
   detail: number;
   /** The lamp hanging over the plant (lab scene only). */
   lamp: boolean;
