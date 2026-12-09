@@ -46,7 +46,16 @@ export interface Room {
   /** How far the floor comes forward, as a y below the foot of the wall. */
   y1: number;
 }
-export const roomAt = (scale: number, floor: number): Room => ({ scale, x0: (-W / 2) * scale, x1: (W / 2) * scale, y0: floor - ROOM_FLOOR * scale, floor, y1: floor + ROOM_FLOOR * scale });
+/**
+ * Half the width of a walled room's back wall, in the artwork's units: the middle window and the pier on either
+ * side of it, and no more. The artwork is three windows wide, and a room that wide round one plant looked empty;
+ * the side walls now stand at the edges of the middle bay and hide the rest.
+ */
+export const ROOM_BAY = 290;
+export const roomAt = (scale: number, floor: number, walled = false): Room => {
+  const half = (walled ? ROOM_BAY : W / 2) * scale;
+  return { scale, x0: -half, x1: half, y0: floor - ROOM_FLOOR * scale, floor, y1: floor + ROOM_FLOOR * scale };
+};
 /** Indoor backdrops have side walls and a ceiling; the forest and the bare sheet of paper do not. */
 export const hasWalls = (look: Look): boolean => look.backdrop === 'conservatory' || look.backdrop === 'wallpaper' || look.backdrop === 'wall';
 

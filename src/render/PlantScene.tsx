@@ -52,6 +52,8 @@ const WALL_BACK = 130;
 const FAR_MAX_SCALE = 2.2;
 /** The room's size, as a scale of its artwork (1600 by 1000): the smallest that held the full-grown plants tried on a phone. A larger one made the plant look lost in it. */
 const ROOM_SCALE = Math.pow(1.3, 4);
+/** How far out the camera may go, as a share of the zoom that frames the whole plant. */
+const ZOOM_OUT = 0.8;
 
 interface Props {
   plant: Plant;
@@ -261,21 +263,22 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   useEffect(() => () => window.clearTimeout(farSettle.current), []);
   /** The furthest out the camera may zoom: the view never takes in more than the room. */
   const minZoom = useRef(0.05);
-  /** Keep the camera inside the room: no zooming out past its walls, no panning beyond them. */
+  /**
+   * Keep the camera with the plant. It cannot zoom out much past the view that shows the whole plant: further out
+   * there is only an empty room to see. Sideways it may go as far as that widest view reaches, which in a walled
+   * room takes in the side walls; up and down it stays between the ceiling and the near edge of the floor.
+   */
   const confine = (): void => {
-    const svg = svgRef.current;
     const w = size().w;
     const h = size().h;
     const r = roomRef.current;
-    // a room with walls lets the eye go a little past its corners, to the side walls and the ceiling
     const walled = hasWalls(lookRef.current);
-    const ex = walled ? (r.x1 - r.x0) * 0.1 : 0;
     const ey = walled ? (r.floor - r.y0) * 0.1 : 0;
-    const x0 = r.x0 - ex;
-    const x1 = r.x1 + ex;
     const y0 = r.y0 - ey;
     const c = cam.current;
-    minZoom.current = Math.max(w / (x1 - x0), h / (r.y1 - y0));
+    // (never so far out that the view is taller than the room, or, where the backdrop has no side walls, wider than it)
+    const least = Math.max(h / (r.y1 - y0), walled ? 0 : w / (r.x1 - r.x0));
+    minZoom.current = Math.max(least, fitTarget(true).k * ZOOM_OUT);
     const k = Math.max(c.k, minZoom.current);
     if (k !== c.k) {
       // zoom about the middle of the view
@@ -283,7 +286,9 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       c.y = h / 2 - ((h / 2 - c.y) * k) / c.k;
       c.k = k;
     }
-    c.x = Math.max(w - x1 * k, Math.min(-x0 * k, c.x));
+    // how far past the back wall's corners the widest view reaches (a tenth of the wall at least, so the corners can be seen)
+    const ex = walled ? Math.max((r.x1 - r.x0) * 0.1, (w / minZoom.current - (r.x1 - r.x0)) / 2 + (r.x1 - r.x0) * 0.1) : 0;
+    c.x = Math.max(w - (r.x1 + ex) * k, Math.min(-(r.x0 - ex) * k, c.x));
     c.y = Math.max(h - r.y1 * k, Math.min(-y0 * k, c.y));
   };
   /** The camera the plant's layer was last painted for, and the view's size then. */
@@ -439,13 +444,16 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     // The room is one size: large enough for a full-grown plant from the start, so that it does not swell as the
     // plant grows (a seedling stands in a large room, and the camera is simply nearer to it). Only a plant that
     // outgrows even that gets a larger one.
-    const need = Math.max(ROOM_SCALE, (Math.max(-left, right) / (ROOM_W / 2)) * 1.04, ((floorRef.current - WALL_BACK - top) / ROOM_FLOOR) * 1.04);
+    const walled = hasWalls(lookRef.current);
+    // (a walled room is as wide as its middle bay whatever the view: only where the backdrop is the whole picture must the view fit inside it)
+    const need = Math.max(ROOM_SCALE, walled ? 0 : (Math.max(-left, right) / (ROOM_W / 2)) * 1.04, ((floorRef.current - WALL_BACK - top) / ROOM_FLOOR) * 1.04);
     const held = roomOf.current.plant === plantRef.current ? roomOf.current.scale : 0;
     const scale = need <= held ? held : Math.pow(1.3, Math.ceil(Math.log(need) / Math.log(1.3) - 1e-9));
     const floor = floorRef.current - WALL_BACK;
-    if (roomOf.current.plant !== plantRef.current || scale !== roomRef.current.scale || floor !== roomRef.current.floor) {
+    const next = roomAt(scale, floor, walled);
+    if (roomOf.current.plant !== plantRef.current || scale !== roomRef.current.scale || floor !== roomRef.current.floor || next.x1 !== roomRef.current.x1) {
       roomOf.current = { plant: plantRef.current, scale };
-      roomRef.current = roomAt(scale, floor);
+      roomRef.current = next;
       setRoom(roomRef.current);
     }
   };
