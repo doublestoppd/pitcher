@@ -13,7 +13,7 @@ export function download(filename: string, data: string | Blob, mime = 'applicat
 }
 
 /** Rasterise a standalone SVG document to PNG via a canvas. */
-export function svgToPng(svg: string, width: number, height: number, scale = 2): Promise<Blob> {
+export function svgToPng(svg: string, width: number, height: number, scale = 2, after?: (ctx: CanvasRenderingContext2D, pxWidth: number, pxHeight: number, k: number) => void): Promise<Blob> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
@@ -26,6 +26,7 @@ export function svgToPng(svg: string, width: number, height: number, scale = 2):
       const ctx = canvas.getContext('2d');
       if (!ctx) return reject(new Error('Canvas is not available'));
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      after?.(ctx, canvas.width, canvas.height, k);
       URL.revokeObjectURL(url);
       canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG encoding failed'))), 'image/png');
     };

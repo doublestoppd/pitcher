@@ -21,6 +21,7 @@ import { bendMatrices } from './bend';
 import { drawOrder, pieceKey } from './drawOrder';
 import { DEFAULT_LOOK, gustAt, lightDir } from './look';
 import type { Look } from './look';
+import { TILE_WORLD, variationFade, variationReach, variationTile } from './variation';
 import { LeafShadeDefs, LeafView, PitcherView, PotView, SETTLED, TendrilView, VineView, leafTransform, tendrilPath } from './views';
 
 export interface SceneHandle {
@@ -33,7 +34,8 @@ export interface SceneHandle {
    */
   focusOrgan(id: string, fill?: number): boolean;
   /** Standalone SVG document of the current rendering, framed on the whole plant. */
-  exportSvg(): { svg: string; width: number; height: number };
+  /** The whole plant as a standalone SVG; `x`, `y` are the world coordinates of its top left corner. */
+  exportSvg(): { svg: string; width: number; height: number; x: number; y: number };
 }
 
 interface Props {
@@ -126,6 +128,9 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   const svgRef = useRef<SVGSVGElement>(null);
   const worldRef = useRef<SVGGElement>(null);
   const farRef = useRef<SVGSVGElement>(null);
+  const tintRef = useRef<HTMLDivElement>(null);
+  /** The plant's own bounds (no supports), for the colour-variation field. */
+  const tintBox = useRef(plantBounds(plant, false));
   const lifeRef = useRef<SVGGElement>(null);
   const audio = useRef<AmbientAudio | null>(null);
   const cam = useRef<Camera>({ x: 0, y: 0, k: 1 });
@@ -173,6 +178,17 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       const dy = lim((c.y - h * 0.72) * 0.035, h * 0.045);
       const zoom = 1 + lim(Math.log2(Math.max(0.05, c.k)) * 0.03, 0.09);
       far.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${zoom.toFixed(3)})`;
+    }
+    // the colour-variation field is fixed to the world: it moves and scales with the plant
+    const tint = tintRef.current;
+    if (tint) {
+      // an ellipse about the plant (with room to spare), outside which the field fades to nothing
+      const b = tintBox.current;
+      const rx = variationReach((b.maxX - b.minX) / 2) * c.k;
+      const ry = variationReach((b.maxY - b.minY) / 2) * c.k;
+      tint.style.backgroundImage = `${variationFade(c.x + ((b.minX + b.maxX) / 2) * c.k, c.y + ((b.minY + b.maxY) / 2) * c.k, rx, ry)}, url(${tint.dataset.tile})`;
+      tint.style.backgroundSize = `auto, ${(TILE_WORLD * c.k).toFixed(1)}px`;
+      tint.style.backgroundPosition = `0 0, ${c.x.toFixed(1)}px ${c.y.toFixed(1)}px`;
     }
     syncView();
   };
@@ -293,7 +309,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       }
     },
   }));
-  const snapshot = (): { svg: string; width: number; height: number } => {
+  const snapshot = (): { svg: string; width: number; height: number; x: number; y: number } => {
     {
       const svg = svgRef.current!;
       const b = plantBounds(plantRef.current);
@@ -318,7 +334,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       bg.setAttribute('height', h.toFixed(1));
       bg.setAttribute('fill', PAPER);
       clone.insertBefore(bg, clone.firstChild);
-      return { svg: new XMLSerializer().serializeToString(clone), width: w, height: h };
+      return { svg: new XMLSerializer().serializeToString(clone), width: w, height: h, x, y };
     }
   };
 
@@ -701,8 +717,15 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   }
 
   const plain = look.backdrop === 'paper';
+  // only the lab's own scene gets the field: a dozen gallery cards would each pay for a blend
+  const tintUrl = interactive && look.variation > 0 ? (variationTile()?.url ?? null) : null;
+  useLayoutEffect(() => {
+    tintBox.current = plantBounds(plant, false);
+    if (tintUrl) applyCamera();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tintUrl, plant, version]);
   return (
-    <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', background: plain ? PAPER : WALL }}>
+    <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', isolation: 'isolate', background: plain ? PAPER : WALL }}>
       {!plain && <FarBackdrop ref={farRef} style={look.backdrop} seed={plant.seed} uid={uid} fromLeft={lightDir(look).x >= 0} />}
       {!plain && <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', ...glowStyle(look) }} />}
       <svg ref={svgRef} className="scene" data-culled={culled} style={{ touchAction: 'none', cursor: interactive ? 'grab' : 'default' }} width="100%" height="100%">
@@ -728,6 +751,13 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
           <DebugOverlay plant={plant} flags={debug} lastSolve={lastSolve} clock={clock} version={version} />
         </g>
       </svg>
+      {tintUrl && (
+        <div
+          ref={tintRef}
+          data-tile={tintUrl}
+          style={{ position: 'absolute', inset: 0, pointerEvents: 'none', mixBlendMode: 'soft-light', opacity: Math.min(1, look.variation), backgroundRepeat: 'no-repeat, repeat' }}
+        />
+      )}
     </div>
   );
 });

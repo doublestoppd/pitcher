@@ -21,11 +21,13 @@ export interface Look {
   life: boolean;
   /** Generated ambient sound (air, drips, a fly close up). Off until the player turns it on. */
   sound: boolean;
+  /** Colour variation laid over the whole picture (0 = none, 1 = the default; see render/variation). */
+  variation: number;
   /** 0.3..1: below 1, organs switch to their simplified drawings sooner and sway updates at half rate (faster, plainer). */
   detail: number;
 }
 
-export const DEFAULT_LOOK: Look = { lightAngle: -33, shadow: 1, haze: 1, wind: 1, backdrop: 'conservatory', life: true, sound: false, detail: 1 };
+export const DEFAULT_LOOK: Look = { lightAngle: -33, shadow: 1, haze: 1, wind: 1, backdrop: 'conservatory', life: true, sound: false, variation: 1, detail: 1 };
 
 /** Unit direction the light travels (y down). */
 export function lightDir(look: Look): Vec {
