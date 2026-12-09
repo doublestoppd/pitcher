@@ -272,14 +272,12 @@ interface ArtworkProps {
   gid: string;
   look?: Look;
   lod?: number;
-  /** Colour of the tendril this pitcher hangs from: its base runs into that colour where the two meet. */
-  stalkColor?: string;
   /** The colour-variation field where this pitcher's leaf grows (see ./variation). */
   vary?: Vary;
 }
 
 /** The layered pitcher artwork in unit asset space (no transform of its own). */
-export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth, lidOpen, senescence, selected, gid, look = DEFAULT_LOOK, lod = 0, stalkColor, vary }: ArtworkProps) {
+export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth, lidOpen, senescence, selected, gid, look = DEFAULT_LOOK, lod = 0, vary }: ArtworkProps) {
   const art = pitcherStaticArt(pitcher, seed);
   const pal = pitcherPalette(appearance, tendrilColor, youth, senescence, pitcher.depth, look.haze, vary);
   const ld = lightDir(look);
@@ -338,14 +336,6 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
             <stop offset="1" stopColor="#8a6f48" stopOpacity={f2(Math.max(0, senescence - 0.6))} />
           </linearGradient>
         )}
-        {stalkColor && (
-          // the artwork's origin is the point the tendril arrives at
-          <radialGradient id={`${gid}-t`} gradientUnits="userSpaceOnUse" cx="0" cy="0" r="0.2">
-            <stop offset="0" stopColor={stalkColor} stopOpacity="0.95" />
-            <stop offset="0.45" stopColor={stalkColor} stopOpacity="0.6" />
-            <stop offset="1" stopColor={stalkColor} stopOpacity="0" />
-          </radialGradient>
-        )}
         {/* The fluid in the lower part and the shade under the rim are soft washes with no edge of their own:
             drawn as a filled shape with a line along its top, and as a stroked arc, they cut across the body. */}
         <linearGradient id={`${gid}-q`} gradientUnits="userSpaceOnUse" x1="0" y1={f2(art.liquidTop + (art.top - art.bottom) * 0.1)} x2="0" y2={f2(art.bottom)}>
@@ -397,7 +387,6 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
         <path d={art.highlightFine[hi]} fill="none" stroke={light} strokeOpacity={0.2} strokeWidth={0.026} strokeLinecap="round" />
         <path d={art.glint[hi]} fill="none" stroke={light} strokeOpacity={0.5 * (1 - senescence * 0.8)} strokeWidth={0.011} strokeLinecap="round" />
         {/* the narrow base, where the form shading piles up into a dark cap, runs into the tendril instead */}
-        {stalkColor && <circle cx={0} cy={0} r={0.2} fill={`url(#${gid}-t)`} />}
       </g>
       <path d={art.outline} fill="none" stroke={selected ? ACCENT : pal.stroke} strokeOpacity={selected ? 1 : f2(0.75 * edge)} strokeWidth={selected ? 0.02 : 0.0085} strokeLinejoin="round" />
       {art.teeth && <path d={art.teeth} fill={pal.rimDark} stroke={pal.rimDark} strokeWidth={0.003} strokeLinejoin="round" />}
@@ -461,7 +450,6 @@ export const PitcherView = memo(function PitcherView({ plant, leaf, pitcher, app
         gid={domId(uid, pitcher.id)}
         look={look}
         lod={lod}
-        stalkColor={lod > 0 ? undefined : leafColors(plant.genome, leaf, clock - leaf.bornAt, look, Math.max(c.leafDecline, c.pitcherDecline * 0.8), vary).midrib}
         vary={vary}
       />
     </g>
