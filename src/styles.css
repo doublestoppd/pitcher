@@ -62,6 +62,14 @@ button { touch-action: manipulation; user-select: none; -webkit-user-select: non
 .dock .dock-grow { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 60px; border-radius: 16px; background: var(--accent); color: #fff; font-size: 19px; font-weight: 600; box-shadow: 0 2px 8px rgba(60, 90, 40, 0.35); }
 .dock .dock-grow:active { background: var(--accent-dark); }
 .dock .dock-grow.on { background: #3f4f35; }
+.dock-care { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.dock .dock-care button { display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 5px; min-height: 50px; padding: 6px 10px; border-radius: 14px; background: rgba(255, 255, 255, 0.55); border: 1px solid var(--line); font-size: 14px; font-weight: 600; color: #3f4a37; }
+.dock .dock-care button:active { background: #fff; }
+.dock-care span { display: flex; align-items: center; justify-content: center; gap: 5px; }
+.meter { display: block; height: 5px; border-radius: 3px; background: rgba(60, 50, 30, 0.16); overflow: hidden; }
+.meter i { display: block; height: 100%; border-radius: 3px; background: var(--accent); transition: width 0.4s ease; }
+.meter.low i { background: var(--accent-2); }
+.meter.over i { background: #4f7fa8; }
 .dock-more { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .dock .dock-more button { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 0 2px; min-height: 40px; border-radius: 12px; color: #4b473b; font-size: 14px; }
 .dock .dock-more button:active { background: rgba(255, 255, 255, 0.7); }

@@ -3,6 +3,9 @@ import { sizeLimitsFor } from './genome';
 import { rngFor } from './rng';
 import { LEAF_LIFESPAN, PITCHER_LIFESPAN } from './types';
 import type { Plant, SolverConfig } from './types';
+import { reviveCare } from './care';
+import type { Care } from './care';
+import { trimHistory } from './growth';
 
 /** Versioned save file. The plant itself is plain JSON. */
 export interface SaveFile {
@@ -86,7 +89,10 @@ function migrate(file: SaveFile): SaveFile {
 }
 
 export function deserializePlant(json: string): { plant: Plant; solver: SolverConfig } {
-  const raw = JSON.parse(json) as Partial<SaveFile>;
+  return revive(JSON.parse(json) as Partial<SaveFile>);
+}
+
+function revive(raw: Partial<SaveFile>): { plant: Plant; solver: SolverConfig } {
   if (!raw || raw.kind !== 'nepenthes-lab-plant' || !raw.plant) throw new Error('Not a Nepenthes Lab plant file.');
   const file = migrate(raw as SaveFile);
   const p = file.plant;
@@ -113,6 +119,42 @@ export function loadFromStorage(): { plant: Plant; solver: SolverConfig } | null
   try {
     const json = localStorage.getItem(STORAGE_KEY);
     return json ? deserializePlant(json) : null;
+  } catch {
+    return null;
+  }
+}
+
+/* ------------------------------------------------------------- the game's own save */
+
+const GAME_KEY = 'nepenthes-lab:game';
+
+export interface Game {
+  plant: Plant;
+  solver: SolverConfig;
+  care: Care;
+  /** When it was saved (ms since 1970): the plant is owed the time since. */
+  savedAt: number;
+}
+
+/** Save the plant being looked after, with its care record. Old log entries are dropped first so the save stays small. */
+export function saveGame(plant: Plant, solver: SolverConfig, care: Care, now = Date.now()): boolean {
+  try {
+    trimHistory(plant);
+    localStorage.setItem(GAME_KEY, JSON.stringify({ kind: 'nepenthes-lab-plant', formatVersion: DATA_FORMAT_VERSION, savedAt: new Date(now).toISOString(), solver, plant, care }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadGame(): Game | null {
+  try {
+    const json = localStorage.getItem(GAME_KEY);
+    if (!json) return null;
+    const raw = JSON.parse(json) as Partial<SaveFile> & { care?: unknown };
+    const { plant, solver } = revive(raw);
+    const at = Date.parse(raw.savedAt ?? '');
+    return { plant, solver, care: reviveCare(raw.care), savedAt: Number.isFinite(at) ? at : Date.now() };
   } catch {
     return null;
   }

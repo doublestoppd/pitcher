@@ -2,12 +2,17 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { GENOME_CONTROLS, HABITS, mutationFor } from './engine/genome';
 import { DAZZLE_MUTATION, applyTheme, dazzleTheme } from './engine/themes';
 import { addSupport, advanceTime, createPlant, growNodes, growPlantTo, isFullGrown, nodeBudget, plantStats, pruneImpact, pruneVine, removeSupport, updateSupport } from './engine/growth';
-import { deserializePlant, loadFromStorage, saveToStorage, serializePlant } from './engine/persistence';
+import { deserializePlant, loadFromStorage, loadGame, saveGame, saveToStorage, serializePlant } from './engine/persistence';
+import { CARE, canFeed, careStatus, feed, forgetPitchers, isDormant, mist, newCare, stepCare, water } from './engine/care';
+import type { Care } from './engine/care';
+import { pitcherDecline } from './engine/pose';
+import { daylightAt, sunTimes } from './render/daylight';
+import { CareLine, CareRow } from './ui/CareUi';
 import { chainPose } from './engine/pose';
 import { randomSeed } from './engine/rng';
 import type { SolveDebug } from './engine/solver';
 import { countCollisions } from './engine/spatial';
-import { DEFAULT_SOLVER, GROWTH_ALGORITHM_VERSION } from './engine/types';
+import { DEFAULT_SOLVER, GROWTH_ALGORITHM_VERSION, PLASTOCHRONS_PER_DAY } from './engine/types';
 import type { Genome, GrowthHabit, Pitcher, Plant, SolverConfig } from './engine/types';
 import { NO_DEBUG } from './render/DebugOverlay';
 import type { DebugFlags } from './render/DebugOverlay';
@@ -49,6 +54,13 @@ const stored = (key: string): boolean => {
     return false;
   }
 };
+/** The longest absence the plant is given growth for, in days. */
+const MAX_AWAY_DAYS = 30;
+const DAY_MS = 86400000;
+const clockText = (h: number): string => {
+  const m = Math.round((((h % 24) + 24) % 24) * 60) % 1440;
+  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+};
 const sameLook = (a: object, b: object): boolean => JSON.stringify(a) === JSON.stringify(b);
 const STAGE_LABEL: Record<Plant['stage'], string> = {
   seedling: 'Seedling',
@@ -85,12 +97,14 @@ function useBox(active: boolean): [(el: HTMLElement | null) => void, { w: number
 
 export function App() {
   const [mode, setMode] = useState<'lab' | 'gallery' | 'pitchers'>('lab');
-  const [solver, setSolver] = useState<SolverConfig>(DEFAULT_SOLVER);
+  /** The plant that was being looked after when the page was last open, if any. */
+  const [boot] = useState(() => loadGame());
+  const [solver, setSolver] = useState<SolverConfig>(boot?.solver ?? DEFAULT_SOLVER);
   const solverRef = useRef(solver);
   solverRef.current = solver;
   /** Dazzle: pitchers are dressed in the colour themes and new ones mutate freely. */
   const [dazzle, setDazzle] = useState(() => stored(DAZZLE_KEY));
-  const [plant, setPlant] = useState<Plant>(() => growPlantTo(randomSeed(), STARTER_NODES, DEFAULT_SOLVER, dazzle ? { mutation: DAZZLE_MUTATION } : undefined, 0));
+  const [plant, setPlant] = useState<Plant>(() => boot?.plant ?? growPlantTo(randomSeed(), STARTER_NODES, DEFAULT_SOLVER, dazzle ? { mutation: DAZZLE_MUTATION } : undefined, 0));
   const plantRef = useRef(plant);
   plantRef.current = plant;
   const [version, setVersion] = useState(0);
@@ -115,7 +129,7 @@ export function App() {
     }
   });
   /** The plant that "New plant" replaced, kept for a few seconds so a slip of the thumb can be undone. */
-  const [undo, setUndo] = useState<Plant | null>(null);
+  const [undo, setUndo] = useState<{ plant: Plant; care: Care } | null>(null);
   /** The pitcher the camera was last sent to (its card then offers no second "Look closer"). */
   const [looking, setLooking] = useState<string | null>(null);
   const small = useMedia('(max-width: 700px)');
@@ -144,12 +158,30 @@ export function App() {
     plant.scene.light = look.lightAngle;
   }, [plant, look.lightAngle]);
 
+  /* ------------------------------------------------------------ care */
+  /** The care record of the plant on screen. It drifts with time, so it lives outside React state (the care buttons read it themselves). */
+  const careRef = useRef<Care>(boot?.care ?? newCare());
+  /** Care on: time passes for the plant and its condition sets how fast it grows. Off: the lab grows plants at the standard pace and care stands still. */
+  const [careOn, setCareOn] = useState(true);
+  const careOnRef = useRef(careOn);
+  careOnRef.current = careOn;
+  const getCare = useCallback(() => careRef.current, []);
+  const getCareOn = useCallback(() => careOnRef.current, []);
+  /** Growth the plant has earned but not yet been given (plastochrons). */
+  const owed = useRef(0);
+  /** Set while a long absence is being caught up on: how long it was and what the plant had then. */
+  const away = useRef<{ days: number; pitchers: number } | null>(null);
+  const [catching, setCatching] = useState(false);
+
   const touch = useCallback(() => {
     setVersion((v) => v + 1);
     setClock(plantRef.current.clock);
   }, []);
 
-  const replacePlant = useCallback((p: Plant) => {
+  const replacePlant = useCallback((p: Plant, care?: Care) => {
+    careRef.current = care ?? newCare();
+    owed.current = 0;
+    away.current = null;
     plantRef.current = p;
     setPlant(p);
     setClock(p.clock);
@@ -177,6 +209,8 @@ export function App() {
       },
       solver: () => solverRef.current,
       selection: () => selectionRef.current,
+      care: () => careRef.current,
+      owed: () => owed.current,
     };
   }, [touch, replacePlant]);
 
@@ -266,8 +300,14 @@ export function App() {
     let raf = 0;
     let last = performance.now();
     const tick = (ms: number): void => {
-      const dt = Math.min(0.1, (ms - last) / 1000) * speed;
+      const full = Math.min(0.1, (ms - last) / 1000) * speed;
       last = ms;
+      // with care on, the same stretch of game time passes for the plant's needs, and its condition sets how much it grows
+      const dt = careOnRef.current ? stepCare(careRef.current, full / PLASTOCHRONS_PER_DAY) : full;
+      if (careOnRef.current && dt === 0 && !restTold.current) {
+        restTold.current = true;
+        flash('The plant is resting. Water and mist it and it will pick up again.');
+      } else if (dt > 0) restTold.current = false;
       const dbg = advanceTime(plantRef.current, dt, solverRef.current, true);
       if (dbg) {
         setLastSolve(dbg);
@@ -279,6 +319,127 @@ export function App() {
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [auto, speed]);
+
+  /* ------------------------------------------------ real time and saving */
+  const restTold = useRef(false);
+  const autoRef = useRef(auto);
+  autoRef.current = auto;
+  const shown = useRef(plant.clock);
+  /** Give the plant the growth it is owed, a little each frame so a long absence does not freeze the page. */
+  const pay = useCallback((): void => {
+    const p = plantRef.current;
+    const t0 = performance.now();
+    let dbg: SolveDebug | null = null;
+    while (owed.current > 1e-6 && performance.now() - t0 < 9) {
+      const d = Math.min(0.25, owed.current);
+      owed.current -= d;
+      dbg = advanceTime(p, d, solverRef.current, true) ?? dbg;
+    }
+    if (dbg) {
+      setLastSolve(dbg);
+      setVersion((v) => v + 1);
+    }
+    if (dbg || Math.abs(p.clock - shown.current) > 0.004 || owed.current <= 1e-6) {
+      shown.current = p.clock;
+      setClock(p.clock);
+    }
+    if (owed.current > 1e-6) {
+      requestAnimationFrame(pay);
+      return;
+    }
+    owed.current = 0;
+    const a = away.current;
+    if (a) {
+      away.current = null;
+      setCatching(false);
+      setVersion((v) => v + 1);
+      const made = Object.keys(p.pitchers).length - a.pitchers;
+      const span = a.days >= 1.5 ? `${Math.round(a.days)} days` : a.days >= 0.9 ? 'a day' : `${Math.max(1, Math.round(a.days * 24))} hours`;
+      const needs = careStatus(careRef.current).needs;
+      flash(`You were away ${span}${a.days >= MAX_AWAY_DAYS ? ' or more' : ''}. ${isDormant(careRef.current) ? 'The plant has been resting.' : made > 0 ? `${made} more ${made === 1 ? 'pitcher' : 'pitchers'} than when you left.` : 'It has grown a little.'}${needs.includes('water') ? ' It is thirsty.' : ''}`);
+    }
+  }, []);
+  /** Real time that has gone by since `since` becomes game time for the plant. */
+  const lastReal = useRef(Date.now());
+  const booted = useRef(false);
+  const passRealTime = useCallback(
+    (since: number): void => {
+      const now = Date.now();
+      const days = Math.max(0, Math.min(MAX_AWAY_DAYS, (now - since) / DAY_MS));
+      lastReal.current = now;
+      if (!careOnRef.current || autoRef.current) return; // while Grow runs, it is the clock
+      if (days > 0.2 && !away.current) {
+        away.current = { days, pitchers: Object.keys(plantRef.current.pitchers).length };
+        setCatching(true);
+      }
+      owed.current += stepCare(careRef.current, days);
+      // a second of real time is a hundred-thousandth of a plastochron: growth is handed over in small lots, not every tick
+      if (owed.current > 0.002 || away.current) pay();
+    },
+    [pay],
+  );
+  useEffect(() => {
+    if (boot && !booted.current) passRealTime(boot.savedAt);
+    booted.current = true;
+    const tick = window.setInterval(() => passRealTime(lastReal.current), 1000);
+    const save = (): void => {
+      forgetPitchers(careRef.current, (id) => id in plantRef.current.pitchers);
+      saveGame(plantRef.current, solverRef.current, careRef.current);
+    };
+    const saver = window.setInterval(save, 15000);
+    const onHide = (): void => {
+      if (document.visibilityState === 'hidden') save();
+      else passRealTime(lastReal.current);
+    };
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', save);
+    return () => {
+      window.clearInterval(tick);
+      window.clearInterval(saver);
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', save);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /* --------------------------------------------------------- care actions */
+  const doWater = (): void => {
+    const c = careRef.current;
+    water(c);
+    flash(c.water > CARE.waterHigh ? 'That is more water than it wants. Let the pot dry out a little.' : 'Watered.');
+  };
+  const doMist = (): void => {
+    mist(careRef.current);
+    flash('Misted. The air stays damp for about a day.');
+  };
+  const ripe = (q: Pitcher): boolean => q.stage === 'mature' && pitcherDecline(plantRef.current, q, plantRef.current.clock) <= 0;
+  const feedPitcher = (q: Pitcher): void => {
+    if (!ripe(q)) return flash('This pitcher is not open yet. Only a fully grown pitcher can take an insect.');
+    if (!feed(careRef.current, q.id)) return flash(`This pitcher is still digesting. Each one takes an insect every ${CARE.feedEvery} days.`);
+    flash(`Fed an insect to ${q.morph === 'upper' ? 'an upper' : 'a lower'} pitcher.`);
+    touch();
+  };
+  const doFeed = (): void => {
+    const picked = selectionRef.current?.kind === 'pitcher' ? plantRef.current.pitchers[selectionRef.current.id] : undefined;
+    const ready = Object.values(plantRef.current.pitchers).filter((q) => ripe(q) && canFeed(careRef.current, q.id));
+    const q = picked && ready.includes(picked) ? picked : ready[0];
+    if (!q) return flash(`No pitcher is ready for a meal. They take one when fully grown, and one insect every ${CARE.feedEvery} days.`);
+    feedPitcher(q);
+  };
+
+  /* ------------------------------------------------------- time of day */
+  const [minute, setMinute] = useState(() => Math.floor(Date.now() / 60000));
+  useEffect(() => {
+    const id = window.setInterval(() => setMinute(Math.floor(Date.now() / 60000)), 20000);
+    return () => window.clearInterval(id);
+  }, []);
+  const sun = useMemo(() => sunTimes(new Date(minute * 60000)), [minute]);
+  const hour = look.hour >= 0 ? look.hour : sun.hour;
+  const day = useMemo(() => {
+    const d = daylightAt(hour, sun.sunrise, sun.sunset);
+    return { light: Math.round(d.light * 40) / 40, warm: Math.round(d.warm * 20) / 20, lampOn: d.day };
+  }, [hour, sun.sunrise, sun.sunset]);
+  const dayProp = useMemo(() => day, [day.light, day.warm, day.lampOn]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // any change to the plant returns the view to the present
   useEffect(() => {
@@ -331,14 +492,15 @@ export function App() {
     const old = plantRef.current;
     const mutation = dazzle ? Math.max(DAZZLE_MUTATION, mutLock ?? 0) : mutLock;
     const p = growPlantTo(randomSeed(), STARTER_NODES, solverRef.current, mutation === null ? undefined : { mutation }, 0);
+    const kept = { plant: old, care: careRef.current };
     replacePlant(p);
     setTrack(true);
-    setUndo(old);
-    window.setTimeout(() => setUndo((u) => (u === old ? null : u)), 9000);
+    setUndo(kept);
+    window.setTimeout(() => setUndo((u) => (u === kept ? null : u)), 9000);
   };
   const undoNew = (): void => {
     if (!undo) return;
-    replacePlant(undo);
+    replacePlant(undo.plant, undo.care);
     setTrack(true);
     setUndo(null);
   };
@@ -367,7 +529,7 @@ export function App() {
   };
   const regenerate = (): void => {
     const p = plantRef.current;
-    const events = p.history.filter((e) => e.type !== 'develop').length;
+    const events = p.growthCounter; // not the log's length: old log entries are dropped when the plant is saved
     const patch: Partial<Genome> = {};
     for (const c of GENOME_CONTROLS) (patch as Record<string, unknown>)[c.key] = p.genome[c.key];
     patch.habit = p.genome.habit;
@@ -544,11 +706,12 @@ export function App() {
           frame={advanced ? 'all' : 'plant'}
           pitcherSlop={advanced ? 0 : 22}
           onUserCamera={onUserCamera}
+          day={dayProp}
         />
 
         <div className="title">
           <h1>Nepenthes</h1>
-          <span>{advanced ? `seed ${plant.seed} · ${g.habit}` : status}</span>
+          {advanced ? <span>{`seed ${plant.seed} · ${g.habit}`}</span> : <CareLine base={status} care={getCare} on={getCareOn} />}
         </div>
         {!advanced && (
           <button className="chip corner" onClick={() => setAdvanced(true)}>
@@ -560,6 +723,7 @@ export function App() {
         {!advanced && (
           <div className="lower">
             <div className="floats">
+              {catching && <div className="toast">Catching up on the time you were away…</div>}
               {message && <div className="toast">{message}</div>}
               {undo && (
                 <div className="toast">
@@ -572,6 +736,12 @@ export function App() {
                   <span>
                     <b>{picked.morph === 'upper' ? 'Upper pitcher' : 'Lower pitcher'}</b> · {PITCHER_FAMILIES[picked.shape.family].label.toLowerCase()}
                   </span>
+                  {careOn && picked.stage === 'mature' && (
+                    <button onClick={() => feedPitcher(picked)}>
+                      <Icon name="fly" size={16} />
+                      Feed
+                    </button>
+                  )}
                   {looking !== picked.id && (
                     <button onClick={() => focusPitcher(picked)}>
                       <Icon name="zoom" size={16} />
@@ -605,6 +775,7 @@ export function App() {
                 onSound={() => setLook((l) => ({ ...l, sound: !l.sound }))}
                 dazzle={dazzle}
                 onDazzle={toggleDazzle}
+                care={<CareRow care={getCare} on={getCareOn} onWater={doWater} onMist={doMist} onFeed={doFeed} />}
               />
             </div>
           </div>
@@ -816,7 +987,22 @@ export function App() {
                   ))}
                 </select>
               </label>
-              <div className="toggles"></div>
+              <div className="toggles">
+                <Toggle label="Hanging lamp" checked={look.lamp} onChange={(v) => setLook((l) => ({ ...l, lamp: v }))} />
+                <Toggle label="Care (needs and real-time growth)" checked={careOn} onChange={setCareOn} />
+              </div>
+              <Slider
+                label="Time of day"
+                min={-0.25}
+                max={24}
+                step={0.25}
+                value={look.hour < 0 ? -0.25 : look.hour}
+                onChange={(v) => setLook((l) => ({ ...l, hour: v < 0 ? -1 : v }))}
+                format={(v) => (v < 0 ? `real · ${clockText(sun.hour)}` : clockText(v))}
+              />
+              <Note kind="info">
+                {sun.zone}: sunrise about {clockText(sun.sunrise)}, sunset about {clockText(sun.sunset)} (estimated from the time zone). The lamp is lit between them. Only the conservatory backdrop has windows to show the time of day.
+              </Note>
               <Slider
                 label="Light direction"
                 min={-70}

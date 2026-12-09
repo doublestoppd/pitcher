@@ -27,9 +27,13 @@ export interface Look {
   variation: number;
   /** 0.3..1: below 1, organs switch to their simplified drawings sooner and sway updates at half rate (faster, plainer). */
   detail: number;
+  /** The lamp hanging over the plant (lab scene only). */
+  lamp: boolean;
+  /** Clock hour to show (0..24) in place of the real time of day; negative = the real time. */
+  hour: number;
 }
 
-export const DEFAULT_LOOK: Look = { lightAngle: -33, shadow: 1, haze: 1, wind: 1, backdrop: 'conservatory', life: true, sound: false, variation: 1, lines: 0.5, detail: 1 };
+export const DEFAULT_LOOK: Look = { lightAngle: -33, shadow: 1, haze: 1, wind: 1, backdrop: 'conservatory', life: true, sound: false, variation: 1, lines: 0.5, detail: 1, lamp: true, hour: -1 };
 
 /** Unit direction the light travels (y down). */
 export function lightDir(look: Look): Vec {
@@ -59,3 +63,6 @@ export function facingLight(look: Look, angle: number): number {
 
 /** Shared slow gusts that travel across the scene. */
 export const gustAt = (t: number, x: number): number => 0.5 + 0.5 * Math.sin(t * 0.23 - x * 0.004);
+
+/** Only a backdrop with windows shows the time of day. */
+export const hasWindows = (look: Look): boolean => look.backdrop === 'conservatory';

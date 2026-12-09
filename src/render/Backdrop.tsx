@@ -1,5 +1,6 @@
 import { forwardRef, memo } from 'react';
 import { f1, smoothPath } from '../engine/geometry';
+import { mix } from '../engine/color';
 import { rngFor } from '../engine/rng';
 import type { Rng } from '../engine/rng';
 import type { Vec } from '../engine/types';
@@ -44,7 +45,13 @@ export function Vignette({ uid }: { uid: string }) {
 
 /* ------------------------------------------------------------ conservatory */
 
-function conservatory(r: Rng, id: string): JSX.Element {
+/**
+ * `light` (0 night .. 1 day) and `warm` (the hour round sunrise and sunset) set what is seen through
+ * the glass; the room itself is dimmed by the scene (see PlantScene).
+ */
+function conservatory(r: Rng, id: string, light: number, warm: number, rs: Rng): JSX.Element {
+  const dark = 1 - light;
+  const sky = (night: string, day: string, glow: string, much: number): string => mix(mix(night, day, light), glow, Math.min(1, warm * much * 1.25) * (0.35 + 0.65 * light));
   const arches: JSX.Element[] = [];
   const count = 3;
   const span = 400;
@@ -80,15 +87,22 @@ function conservatory(r: Rng, id: string): JSX.Element {
           <path d={arch} />
         </clipPath>
         <path d={arch} fill={`url(#${id}-sky)`} />
-        <g clipPath={`url(#${id}-a${i})`}>{garden}</g>
-        <path d={arch} fill={`url(#${id}-glass)`} />
+        <g clipPath={`url(#${id}-a${i})`}>
+          {garden}
+          {dark > 0.02 && <path d={arch} fill="#101a30" opacity={f1(dark * 0.74)} />}
+          {dark > 0.3 &&
+            Array.from({ length: 9 }, (_, k) => (
+              <circle key={`s${k}`} cx={f1(x0 + rs.next() * span)} cy={f1(110 + rs.next() * 330)} r={f1(1.1 + rs.next() * 1.4)} fill="#fdf8e4" opacity={f1(((dark - 0.3) / 0.7) * (0.45 + rs.next() * 0.5))} />
+            ))}
+        </g>
+        <path d={arch} fill={`url(#${id}-glass)`} opacity={f1(0.3 + 0.7 * light)} />
         <path d={bars} fill="none" stroke="#b9ad90" strokeOpacity={0.5} strokeWidth={7} transform="translate(2 3)" />
         <path d={bars} fill="none" stroke="#f1eadb" strokeWidth={6} />
         <path d={arch} fill="none" stroke="#b9ad90" strokeOpacity={0.55} strokeWidth={16} transform="translate(2 3)" />
         <path d={arch} fill="none" stroke="#efe7d6" strokeWidth={14} />
         <rect x={x0 - 22} y={base - 4} width={span + 44} height={16} rx={3} fill="#eee6d4" stroke="#b9ad90" strokeOpacity={0.5} />
         {/* light the window throws on the floor */}
-        <path d={`M${x0} ${base + 40}L${x1} ${base + 40}L${x1 + 170} ${H}L${x0 + 110} ${H}Z`} fill="#fff9e2" opacity={0.2} />
+        <path d={`M${x0} ${base + 40}L${x1} ${base + 40}L${x1 + 170} ${H}L${x0 + 110} ${H}Z`} fill={mix('#c9d4f0', '#fff9e2', light)} opacity={f1(0.05 + 0.15 * light)} />
       </g>,
     );
   }
@@ -96,9 +110,9 @@ function conservatory(r: Rng, id: string): JSX.Element {
     <>
       <defs>
         <linearGradient id={`${id}-sky`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#e3eef0" />
-          <stop offset="0.55" stopColor="#eef3e6" />
-          <stop offset="1" stopColor="#e2ead2" />
+          <stop offset="0" stopColor={sky('#18213a', '#e3eef0', '#b9c4dc', 0.5)} />
+          <stop offset="0.55" stopColor={sky('#232d47', '#eef3e6', '#f4cfa0', 0.75)} />
+          <stop offset="1" stopColor={sky('#2b3347', '#e2ead2', '#f2b27c', 0.9)} />
         </linearGradient>
         <linearGradient id={`${id}-glass`} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" stopColor="#ffffff" stopOpacity="0.5" />
@@ -261,14 +275,17 @@ interface FarProps {
   uid: string;
   /** Light from the left (the artwork is mirrored otherwise). */
   fromLeft: boolean;
+  /** Time of day seen through the windows: brightness of the sky and the warmth of dawn and dusk. */
+  light?: number;
+  warm?: number;
 }
 
 /** The far backdrop: static artwork on a layer of its own. The scene moves it through the forwarded ref. */
 export const FarBackdrop = memo(
-  forwardRef<SVGSVGElement, FarProps>(function FarBackdrop({ style, seed, uid, fromLeft }, ref) {
+  forwardRef<SVGSVGElement, FarProps>(function FarBackdrop({ style, seed, uid, fromLeft, light = 1, warm = 0 }, ref) {
     const r = rngFor(seed, 'backdrop', style);
     const id = `${uid}-bd`;
-    const art = style === 'conservatory' ? conservatory(r, id) : style === 'mist' ? mist(r, id) : style === 'wallpaper' ? wallpaper(r, id) : null;
+    const art = style === 'conservatory' ? conservatory(r, id, light, warm, rngFor(seed, 'stars')) : style === 'mist' ? mist(r, id) : style === 'wallpaper' ? wallpaper(r, id) : null;
     if (!art) return null;
     return (
       <svg

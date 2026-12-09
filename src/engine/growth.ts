@@ -586,6 +586,14 @@ export function advanceTime(plant: Plant, dt: number, solver: SolverConfig, grow
   return last;
 }
 
+/**
+ * Keep only the most recent entries of the growth log. The log is a record for the player and the
+ * statistics panel; the plant itself never reads it, so forgetting old entries changes nothing that grows.
+ */
+export function trimHistory(plant: Plant, keep = 400): void {
+  if (plant.history.length > keep) plant.history = plant.history.slice(-keep);
+}
+
 /** Grow a plant headlessly to a given number of growth events (used by the gallery and tests). */
 export function growPlantTo(seed: number, events: number, solver: SolverConfig, genomePatch?: Partial<Genome>, settle = 8): Plant {
   const plant = createPlant(seed, genomePatch);

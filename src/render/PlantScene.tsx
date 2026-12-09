@@ -11,6 +11,7 @@ import { getIndex, plantBounds } from '../engine/spatial';
 import { STEM_DURATION } from '../engine/types';
 import type { Leaf, Plant, Vec } from '../engine/types';
 import { FarBackdrop, Vignette, WALL, WorldBackdrop, glowStyle } from './Backdrop';
+import { LAMP_REACH, LampView, lampHeight } from './Lamp';
 import { AmbientAudio } from './ambientAudio';
 import { Life } from './life';
 import { DebugOverlay, NO_DEBUG } from './DebugOverlay';
@@ -20,7 +21,7 @@ import { swayFor } from './animation';
 import { PitcherSwing } from './swing';
 import { bendMatrices } from './bend';
 import { drawOrder, pieceKey } from './drawOrder';
-import { DEFAULT_LOOK, gustAt, lightDir } from './look';
+import { DEFAULT_LOOK, gustAt, hasWindows, lightDir } from './look';
 import type { Look } from './look';
 import { TILE_WORLD, variationFade, variationReach, variationTile } from './variation';
 import { LeafShadeDefs, LeafView, PitcherView, PotView, SETTLED, TendrilView, VineView, leafTransform, tendrilPath } from './views';
@@ -68,6 +69,8 @@ interface Props {
   pitcherSlop?: number;
   /** Called when the player moves or zooms the camera by hand. */
   onUserCamera?: () => void;
+  /** The time of day (lab scene only): the lamp is lit while `lampOn`, and a backdrop with windows shows `light` and `warm`. */
+  day?: { light: number; warm: number; lampOn: boolean } | null;
 }
 
 interface Camera {
@@ -115,7 +118,7 @@ function chainBox(plant: Plant, leaf: Leaf): Box {
 const lodFor = (screenSize: number, simple: number, minimal: number): number => (screenSize < minimal ? 2 : screenSize < simple ? 1 : 0);
 
 export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(props, ref) {
-  const { plant, version, clock, uid, selectedId = null, onSelect, debug = NO_DEBUG, lastSolve = null, animate = false, showGrid = false, interactive = true, autoTrack = false, look = DEFAULT_LOOK, onMoveSupport, onFps, inset, onUserCamera, frame: framing = 'all', pitcherSlop = 0 } = props;
+  const { plant, version, clock, uid, selectedId = null, onSelect, debug = NO_DEBUG, lastSolve = null, animate = false, showGrid = false, interactive = true, autoTrack = false, look = DEFAULT_LOOK, onMoveSupport, onFps, inset, onUserCamera, frame: framing = 'all', pitcherSlop = 0, day = null } = props;
   const slopRef = useRef(pitcherSlop);
   slopRef.current = pitcherSlop;
   const framingRef = useRef(framing);
@@ -133,6 +136,8 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   /** The plant's own bounds (no supports), for the colour-variation field. */
   const tintBox = useRef(plantBounds(plant, false));
   const lifeRef = useRef<SVGGElement>(null);
+  /** Height of the lamp's shade, or null when there is no lamp. */
+  const lampRef = useRef<number | null>(null);
   /** Where the table top is drawn (see `floorScene`). */
   const floorRef = useRef(plant.scene.groundY);
   const audio = useRef<AmbientAudio | null>(null);
@@ -215,6 +220,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     const w = svg.clientWidth || 800;
     const h = svg.clientHeight || 600;
     const b = plantBounds(plantRef.current, framingRef.current === 'all');
+    if (lampRef.current !== null) b.minY = Math.min(b.minY, lampRef.current - LAMP_REACH);
     const pad = interactive ? Math.min(46, w * 0.06) : 10;
     const ins = insetRef.current ?? { top: 0, right: 0, bottom: 0, left: 0 };
     // the free area is never taken to be less than a third of the view, however much the controls cover
@@ -644,6 +650,25 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   }, [plant, version]); // eslint-disable-line react-hooks/exhaustive-deps
   const floorY = floorScene.groundY;
   floorRef.current = floorY;
+  // the lamp hangs clear of everything under it: the plant, its supports and its flower spikes
+  const lampY = useMemo(() => {
+    if (!day || !look.lamp) return null;
+    let top = bounds.minY;
+    for (const f of Object.values(plant.flowers)) {
+      const n = plant.nodes[f.nodeId];
+      if (n) top = Math.min(top, n.pos.y - f.length);
+    }
+    return lampHeight(top);
+  }, [bounds, plant, version, !!day, look.lamp]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lampMoved = lampRef.current !== lampY;
+  lampRef.current = lampY;
+  useEffect(() => {
+    if (lampMoved && autoTrack) fit(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lampY]);
+  const windows = !!day && hasWindows(look);
+  const skyLight = windows ? day!.light : 1;
+  const skyWarm = windows ? day!.warm : 0;
 
   // Painting order of every piece (see render/drawOrder). A vine is painted internode by internode.
   // The order is carried from one growth event to the next, so pieces already on screen keep their places.
@@ -754,8 +779,8 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   }, [tintUrl, plant, version]);
   return (
     <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', isolation: 'isolate', background: plain ? PAPER : WALL }}>
-      {!plain && <FarBackdrop ref={farRef} style={look.backdrop} seed={plant.seed} uid={uid} fromLeft={lightDir(look).x >= 0} />}
-      {!plain && <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', ...glowStyle(look) }} />}
+      {!plain && <FarBackdrop ref={farRef} style={look.backdrop} seed={plant.seed} uid={uid} fromLeft={lightDir(look).x >= 0} light={skyLight} warm={skyWarm} />}
+      {!plain && <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', opacity: 0.12 + 0.88 * skyLight, ...glowStyle(look) }} />}
       <svg ref={svgRef} className="scene" data-culled={culled} style={{ touchAction: 'none', cursor: interactive ? 'grab' : 'default' }} width="100%" height="100%">
         {plain && (
           <defs>
@@ -773,6 +798,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
           </clipPath>
           {!plain && <WorldBackdrop uid={uid} look={look} groundY={floorY} />}
           {grid}
+          {lampY !== null && <LampView uid={uid} y={lampY} on={day!.lampOn} />}
           <PotView plant={plant} uid={uid} scene={floorScene} look={look} mossy={Math.min(3, Math.floor(clock / 45))} />
           {drawn}
           <g ref={lifeRef} data-role="screen" pointerEvents="none" />
@@ -783,7 +809,14 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
         <div
           ref={tintRef}
           data-tile={tintUrl}
-          style={{ position: 'absolute', inset: 0, pointerEvents: 'none', mixBlendMode: 'soft-light', opacity: Math.min(1, look.variation), backgroundRepeat: 'no-repeat, repeat' }}
+          style={{ position: 'absolute', inset: 0, pointerEvents: 'none', mixBlendMode: 'soft-light', opacity: Math.min(1, look.variation) * (0.3 + 0.7 * skyLight), backgroundRepeat: 'no-repeat, repeat' }}
+        />
+      )}
+      {/* night in a room with windows: the whole picture dims and cools; dawn and dusk warm it a little */}
+      {windows && (skyLight < 0.99 || skyWarm > 0.02) && (
+        <div
+          data-role="night"
+          style={{ position: 'absolute', inset: 0, pointerEvents: 'none', background: `linear-gradient(rgba(14,20,44,${((1 - skyLight) * 0.42).toFixed(3)}), rgba(14,20,44,${((1 - skyLight) * 0.34).toFixed(3)})), rgba(255,150,70,${(skyWarm * 0.1).toFixed(3)})` }}
         />
       )}
     </div>

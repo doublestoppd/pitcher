@@ -7,7 +7,7 @@ import { PLASTOCHRONS_PER_DAY } from '../engine/types';
  * "Advanced".
  */
 
-type IconName = 'play' | 'pause' | 'sprout' | 'replay' | 'camera' | 'sound' | 'mute' | 'sliders' | 'target' | 'close' | 'zoom' | 'back' | 'stop' | 'sparkle';
+type IconName = 'play' | 'pause' | 'sprout' | 'replay' | 'camera' | 'sound' | 'mute' | 'sliders' | 'target' | 'close' | 'zoom' | 'back' | 'stop' | 'sparkle' | 'drop' | 'mist' | 'fly';
 
 const PATHS: Record<IconName, ReactNode> = {
   play: <path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none" />,
@@ -23,6 +23,9 @@ const PATHS: Record<IconName, ReactNode> = {
   close: <path d="M6 6l12 12M18 6L6 18" />,
   zoom: <path d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.2 15.2L20 20M10.5 8v5M8 10.5h5" />,
   sparkle: <path d="M10 4.5l1.6 4.4 4.4 1.6-4.4 1.6L10 16.5l-1.6-4.4L4 10.5l4.4-1.6zM17.5 14l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9zM17.5 3.5l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z" />,
+  drop: <path d="M12 3.5c3.4 4 5.5 7 5.5 10a5.5 5.5 0 0 1-11 0c0-3 2.1-6 5.5-10z" />,
+  mist: <path d="M5 8.5h9M9 12h10M5 15.5h8M16.5 8.5h.01M6 12h.01M16 15.5h2.5M8 19h7M9 5h6" />,
+  fly: <path d="M12 9.5a3 3.6 0 1 0 0 7.2 3 3.6 0 0 0 0-7.2zM12 9.5V7.2M10.6 6.2a1.4 1.2 0 1 0 2.8 0 1.4 1.2 0 0 0-2.8 0zM9.3 11.5C6.5 9 4 9.2 3.5 10.8c-.4 1.6 2 2.8 5.6 2.4M14.7 11.5c2.8-2.5 5.3-2.3 5.8-.7.4 1.6-2 2.8-5.6 2.4M10 16.5l-1.5 2.3M14 16.5l1.5 2.3" />,
   back: <path d="M14.5 5.5L8 12l6.5 6.5" />,
 };
 
@@ -60,9 +63,11 @@ interface DockProps {
   onPhoto: () => void;
   onSound: () => void;
   onDazzle: () => void;
+  /** The care buttons, shown between the main row and the small ones. */
+  care?: ReactNode;
 }
 
-export function Dock({ growing, replaying, speed, sound, dazzle, onGrow, onSpeed, onNew, onReplay, onPhoto, onSound, onDazzle }: DockProps) {
+export function Dock({ growing, replaying, speed, sound, dazzle, onGrow, onSpeed, onNew, onReplay, onPhoto, onSound, onDazzle, care }: DockProps) {
   return (
     <div className="dock" role="toolbar" aria-label="Plant controls">
       <div className="dock-main">
@@ -79,6 +84,7 @@ export function Dock({ growing, replaying, speed, sound, dazzle, onGrow, onSpeed
           <span>Speed</span>
         </button>
       </div>
+      {care}
       <div className="dock-more">
         <button className={replaying ? 'on' : ''} onClick={onReplay}>
           <Icon name={replaying ? 'stop' : 'replay'} size={18} />
