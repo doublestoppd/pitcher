@@ -25,7 +25,7 @@ import { bendMatrices } from './bend';
 import { drawOrder, pieceKey } from './drawOrder';
 import { DEFAULT_LOOK, gustAt, hasWindows, lightDir } from './look';
 import type { Look } from './look';
-import { LeafShadeDefs, LeafView, PitcherView, PotView, SETTLED, TendrilView, VineView, leafTransform, tendrilPath } from './views';
+import { LeafShadeDefs, LeafView, PitcherView, PotView, SETTLED, TendrilView, TendrilWrapView, VineView, leafTransform, tendrilPath } from './views';
 
 export interface SceneHandle {
   fit(): void;
@@ -1189,8 +1189,10 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     () => ({ ...look, hour: -1, lamp: true, sound: false, life: true, wind: 1 }),
     [look.lightAngle, look.shadow, look.haze, look.backdrop, look.variation, look.lines, look.detail], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const { drawn, culled } = useMemo(() => {
+  const { drawn, culled, wraps } = useMemo(() => {
     const items: Array<{ z: number; el?: JSX.Element; stem?: { vid: string; si: number } }> = [];
+    /** The coils of tendrils that hold the stand: drawn together, behind the whole plant. */
+    const wraps: JSX.Element[] = [];
     // the finest marks are only drawn once they are big enough on screen to be seen
     const fineVines = true;
     for (const vid of plant.vineOrder) {
@@ -1245,6 +1247,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
       if (!t || t.bornAt > clock) continue;
       items.push({ z: rankOf('tendril', t.id), el: <TendrilView key={t.grip ? `${t.id}@${Math.round(t.grip.x)},${Math.round(t.grip.y)}` : t.id} look={organLook} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === t.id} /> });
+      if (t.grip) wraps.push(<TendrilWrapView key={`${t.id}@${Math.round(t.grip.x)},${Math.round(t.grip.y)}`} look={organLook} plant={plant} leaf={leaf} clockKey={key} selected={false} />);
       const p = t.pitcherId ? plant.pitchers[t.pitcherId] : null;
       if (!p || pitcherGone >= 1) continue;
       items.push({
@@ -1287,7 +1290,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
         if (to > cut) run(cut, to, clock);
       }
     }
-    return { drawn, culled };
+    return { drawn, culled, wraps };
   }, [plant, version, clock, view, organLook, selectedId, order, uid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   let grid: JSX.Element | null = null;
@@ -1358,6 +1361,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
           </clipPath>
           {!interactive && scenery}
           {pot}
+          {wraps}
           {drawn}
           <DebugOverlay plant={plant} flags={debug} lastSolve={lastSolve} clock={clock} version={version} />
         </g>

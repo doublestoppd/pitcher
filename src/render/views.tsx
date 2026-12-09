@@ -175,13 +175,10 @@ export function LeafShadeDefs({ id }: { id: string }) {
 
 /* ---------------------------------------------------------------- tendril */
 
-export const TendrilView = memo(function TendrilView({ plant, leaf, clockKey, selected, look = DEFAULT_LOOK }: LeafProps) {
-  const clock = clockKey === SETTLED ? leaf.bornAt + SETTLED_AGE : clockKey;
-  const c = chainPose(plant, leaf, clock);
-  if (!c.tendril) return null;
-  // a tendril that has reached a support winds round it: a few turns drawn across the rail
+/** The turns a tendril has wound round a bar of the stand, as a path (empty when it holds none yet). */
+function tendrilWrap(plant: Plant, c: ReturnType<typeof chainPose>, clock: number): string {
   let wrap = '';
-  // (The stand is drawn behind the whole plant, always: where a leaf lies over the bar the coil is drawn on the leaf.)
+  if (!c.tendril) return wrap;
   const grip = c.tendril.grip;
   const hit = grip && c.tendrilPts && clock - c.tendril.bornAt > 2.2 ? nearestSupport(plant.scene, grip, 5) : null;
   if (hit && c.tendrilPts) {
@@ -190,23 +187,30 @@ export const TendrilView = memo(function TendrilView({ plant, leaf, clockKey, se
     const nx = -hit.tangent.y;
     const ny = hit.tangent.x;
     const up = hit.tangent.y <= 0 ? 1 : -1;
-    const tx = hit.tangent.x * up;
-    const ty = hit.tangent.y * up;
-    const span = 1.2 + turns * 2.5;
     for (let i = 0; i < turns; i++) {
       const ox = end.x + hit.tangent.x * up * (1.2 + i * 2.5);
       const oy = end.y + hit.tangent.y * up * (1.2 + i * 2.5);
       wrap += `M${f1(ox - nx * 3.1)} ${f1(oy - ny * 3.1)}Q${f1(ox + hit.tangent.x * up * 1.5)} ${f1(oy + hit.tangent.y * up * 1.5)} ${f1(ox + nx * 3.1 + hit.tangent.x * up * 2)} ${f1(oy + ny * 3.1 + hit.tangent.y * up * 2)}`;
     }
   }
-  const col = leafColors(plant.genome, leaf, clock - leaf.bornAt, look, Math.max(c.leafDecline, c.pitcherDecline * 0.8), varyAt(look, c.base.x, c.base.y)).midrib;
-  const body = (
+  return wrap;
+}
+
+const tendrilColor = (plant: Plant, leaf: Leaf, c: ReturnType<typeof chainPose>, clock: number, look: Look): string =>
+  leafColors(plant.genome, leaf, clock - leaf.bornAt, look, Math.max(c.leafDecline, c.pitcherDecline * 0.8), varyAt(look, c.base.x, c.base.y)).midrib;
+
+export const TendrilView = memo(function TendrilView({ plant, leaf, clockKey, selected, look = DEFAULT_LOOK }: LeafProps) {
+  const clock = clockKey === SETTLED ? leaf.bornAt + SETTLED_AGE : clockKey;
+  const c = chainPose(plant, leaf, clock);
+  if (!c.tendril) return null;
+  const col = tendrilColor(plant, leaf, c, clock, look);
+  return (
     <path
-      data-oid={wrap ? undefined : c.tendril.id}
-      data-kind={wrap ? undefined : 'tendril'}
+      data-oid={c.tendril.id}
+      data-kind="tendril"
       data-anim={`tendril:${leaf.id}`}
       d={tendrilPath(c)}
-      opacity={wrap ? undefined : fadeOut(c.leafDecline)}
+      opacity={fadeOut(c.leafDecline)}
       fill={col}
       stroke={selected ? ACCENT : darken(col, 0.3)}
       strokeOpacity={selected ? 1 : f2(outlineOf(look))}
@@ -214,10 +218,20 @@ export const TendrilView = memo(function TendrilView({ plant, leaf, clockKey, se
       strokeLinejoin="round"
     />
   );
-  if (!wrap) return body;
+});
+
+/**
+ * The coil a tendril has wound round a bar of the stand. It is drawn apart from its tendril: right in front of the
+ * stand and behind every part of every plant, so that no coil lies on a leaf that hangs in front of the bar.
+ */
+export const TendrilWrapView = memo(function TendrilWrapView({ plant, leaf, clockKey, look = DEFAULT_LOOK }: LeafProps) {
+  const clock = clockKey === SETTLED ? leaf.bornAt + SETTLED_AGE : clockKey;
+  const c = chainPose(plant, leaf, clock);
+  const wrap = tendrilWrap(plant, c, clock);
+  if (!wrap) return null;
+  const col = tendrilColor(plant, leaf, c, clock, look);
   return (
-    <g data-oid={c.tendril.id} data-kind="tendril" opacity={fadeOut(c.leafDecline)}>
-      {body}
+    <g opacity={fadeOut(c.leafDecline)} pointerEvents="none">
       <path d={wrap} fill="none" stroke={darken(col, 0.3)} strokeWidth={2} strokeLinecap="round" />
       <path d={wrap} fill="none" stroke={col} strokeWidth={1.4} strokeLinecap="round" />
     </g>

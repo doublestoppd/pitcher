@@ -14,9 +14,9 @@ import type { Plant, Vec } from '../engine/types';
  */
 
 const NS = 'http://www.w3.org/2000/svg';
-const FLIES = 4;
+const FLIES = 2;
 const DROPS = 3;
-const MOTES = 16;
+const MOTES = 7;
 
 interface Fly {
   g: SVGGElement;
@@ -169,7 +169,7 @@ export class Life {
 
     // flies: loiter round one mouth, then cross to another
     let loud = 0;
-    const want = Math.min(FLIES, Math.ceil(this.mouths.length / 4));
+    const want = Math.min(FLIES, Math.ceil(this.mouths.length / 10));
     // a fly is three units long: from far away it is a black speck in mid-air, like dirt on the screen
     const seen = Math.max(0, Math.min(1, (view.k - 0.9) / 0.6));
     this.flies.forEach((f, i) => {
