@@ -341,7 +341,11 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     const p = painted.current;
     window.clearTimeout(plantSettle.current);
     let zooming = false;
-    if (!fresh && p && p.w === w && p.h === h) {
+    // Zoomed in past the size the back wall's whole picture can be kept at, the wall is painted like the plant's
+    // layer instead: only the part in view, at the size it is seen at (stretched, it was blurred beside the plant).
+    const far = farRef.current;
+    const cropFar = !!far && c.k * roomRef.current.scale > FAR_MAX_SCALE;
+    if (!fresh && p && p.w === w && p.h === h && (!cropFar || (farBox.current !== null && farRoom.current === roomRef.current))) {
       const s = c.k / p.k;
       const still = Math.abs(s - 1) < 1e-7;
       zooming = !still;
@@ -354,6 +358,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
         svg.style.transform = move;
         if (lifeSvg) lifeSvg.style.transform = move;
         if (roomSvgRef.current) roomSvgRef.current.style.transform = move;
+        if (cropFar && far) far.style.transform = move;
         if (!still) plantSettle.current = window.setTimeout(() => layPlant(true), 70);
         return;
       }
@@ -379,14 +384,46 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       g.setAttribute('transform', worldAt);
       el.style.transform = 'translate(0px, 0px)';
     }
+    if (cropFar && far) {
+      const r = roomRef.current;
+      const per = at.k * r.scale; // screen pixels per unit of the artwork
+      far.style.left = `${-mx}px`;
+      far.style.top = `${-my}px`;
+      far.style.width = `${w + 2 * mx}px`;
+      far.style.height = `${h + 2 * my}px`;
+      far.style.transform = 'translate(0px, 0px)';
+      farBox.current = `${((-mx - at.x) / per + ROOM_W / 2).toFixed(3)} ${((-my - at.y) / at.k - r.y0) / r.scale} ${((w + 2 * mx) / per).toFixed(3)} ${((h + 2 * my) / per).toFixed(3)}`;
+      farScale.current = 0;
+      farRoom.current = r;
+      window.clearTimeout(farSettle.current);
+      frameFar();
+    }
     painted.current = at;
   };
+  /** The part of the back wall's artwork its layer shows while zoomed in (a viewBox), or null while it shows the whole picture. */
+  const farBox = useRef<string | null>(null);
+  const farRoom = useRef<Room | null>(null);
+  /** Give every picture of the back wall the frame it should have (pictures come and go at dawn and dusk). */
+  const frameFar = (): void => {
+    const box = farBox.current ?? `0 0 ${ROOM_W} ${ROOM_H}`;
+    farRef.current?.querySelectorAll(':scope > svg').forEach((el) => {
+      if (el.getAttribute('viewBox') !== box) el.setAttribute('viewBox', box);
+    });
+  };
+  useLayoutEffect(frameFar);
   const applyCamera = (): void => {
     confine();
     const c = cam.current;
     layPlant();
     const far = farRef.current;
-    if (far) {
+    if (far && c.k * roomRef.current.scale <= FAR_MAX_SCALE) {
+      if (farBox.current !== null) {
+        // back from the cropped picture to the whole one
+        farBox.current = null;
+        far.style.left = '0px';
+        far.style.top = '0px';
+        frameFar();
+      }
       // the back wall is part of the room: it moves and scales with everything else (on a layer of its own, so the swaying plant does not repaint it)
       const r = roomRef.current;
       // The layer is painted once at a size close to the one it is shown at, then only moved and stretched by the
@@ -432,6 +469,8 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
 
   /** A camera move in progress (see `fit`). */
   const glide = useRef(0);
+  /** A wheel zoom in progress: the zoom asked for (0 when there is none), the point it is about and the time of its last step. */
+  const wheelRef = useRef({ to: 0, at: { x: 0, y: 0 }, t: 0, raf: 0 });
   /** The camera that frames the plant (with its supports when `all`) in the space the controls leave free. */
   const fitTarget = (all: boolean): Camera & { w: number; h: number } => {
     const svg = svgRef.current;
@@ -648,7 +687,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     };
     const down = (e: PointerEvent): void => {
       cancelAnimationFrame(glide.current);
-      wheelTo = 0;
+      wheelRef.current.to = 0;
       svg.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, local(e));
       if (pointers.size === 1) {
@@ -699,42 +738,41 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     };
     // A wheel notch asks for a zoom some 17% in or out. Taken at once that is a jump; the camera is eased toward
     // the zoom asked for instead, covering most of what is left every 80 ms, about the point under the pointer.
-    let wheelTo = 0;
-    let wheelAt = { x: 0, y: 0 };
-    let wheelT = 0;
+    // (kept outside this effect, which is set up again whenever the scene is drawn with a new handler)
+    const wh = wheelRef.current;
     const ease = (now: number): void => {
       const c = cam.current;
-      const dt = Math.min(64, now - wheelT);
-      wheelT = now;
-      const left = Math.log(wheelTo / c.k);
+      const dt = Math.min(64, now - wh.t);
+      wh.t = now;
+      const left = Math.log(wh.to / c.k);
       if (Math.abs(left) < 0.002) {
-        zoomAt(wheelAt, wheelTo / c.k);
-        wheelTo = 0;
+        zoomAt(wh.at, wh.to / c.k);
+        wh.to = 0;
         return;
       }
-      zoomAt(wheelAt, Math.exp(left * (1 - Math.exp(-dt / 80))));
+      zoomAt(wh.at, Math.exp(left * (1 - Math.exp(-dt / 80))));
       // (stopped by a limit: nothing more to do)
-      if (cam.current.k === c.k) wheelTo = 0;
-      else glide.current = requestAnimationFrame(ease);
+      if (cam.current.k === c.k) wh.to = 0;
+      else glide.current = wh.raf = requestAnimationFrame(ease);
     };
     const wheel = (e: WheelEvent): void => {
       e.preventDefault();
       const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016));
       // (a trackpad pinch comes as many small steps and is smooth already: it is followed as it comes)
       if (e.ctrlKey || Math.abs(e.deltaY) < 20) {
-        wheelTo = 0;
+        wh.to = 0;
         cancelAnimationFrame(glide.current);
         zoomAt(local(e), factor);
         return;
       }
       // (something else may have taken the camera and stopped the easing: then this notch starts it afresh)
-      const going = wheelTo > 0 && performance.now() - wheelT < 250;
-      wheelTo = Math.min(Math.max(ZOOM_IN, minZoom.current), Math.max(0.05, minZoom.current, (going ? wheelTo : cam.current.k) * factor));
-      wheelAt = local(e);
+      const going = wh.to > 0 && glide.current === wh.raf && performance.now() - wh.t < 1500;
+      wh.to = Math.min(Math.max(ZOOM_IN, minZoom.current), Math.max(0.05, minZoom.current, (going ? wh.to : cam.current.k) * factor));
+      wh.at = local(e);
       if (!going) {
         cancelAnimationFrame(glide.current);
-        wheelT = performance.now() - 16;
-        glide.current = requestAnimationFrame(ease);
+        wh.t = performance.now() - 16;
+        glide.current = wh.raf = requestAnimationFrame(ease);
       }
     };
     svg.addEventListener('pointerdown', down);
@@ -1278,9 +1316,11 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       {!plain && <WorldBackdrop uid={uid} look={look} groundY={floorY - WALL_BACK} footY={floorY} room={hasWalls(look) ? room : null} />}
       {grid}
       {lampY !== null && <LampView uid={uid} y={lampY} on={day!.lampOn} ceiling={hasWalls(look) ? room.y0 - CEILING_OUT : null} />}
-      <PotView plant={plant} uid={uid} scene={floorScene} look={look} mossy={Math.min(3, Math.floor(clock / 45))} />
     </>
   );
+  // The pot and its stand are drawn in the plant's own layer, under the plant: in the room's layer they looked
+  // softer than the pitchers when zoomed in.
+  const pot = <PotView plant={plant} uid={uid} scene={floorScene} look={organLook} mossy={Math.min(3, Math.floor(clock / 45))} />;
   return (
     <div ref={boxRef} style={{ position: 'absolute', inset: 0, overflow: 'hidden', isolation: 'isolate', background: plain ? PAPER : WALL }}>
       {!plain && <FarBackdrop ref={farRef} style={look.backdrop} seed={plant.seed} uid={uid} fromLeft={lightDir(look).x >= 0} light={skyLight} warm={skyWarm} />}
@@ -1317,6 +1357,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
             <rect x={-20000} y={-40000} width={40000} height={40000.4} />
           </clipPath>
           {!interactive && scenery}
+          {pot}
           {drawn}
           <DebugOverlay plant={plant} flags={debug} lastSolve={lastSolve} clock={clock} version={version} />
         </g>

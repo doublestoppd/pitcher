@@ -110,7 +110,6 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
   }
   return (
     <g data-oid={leaf.id} data-kind="leaf" data-anim={`leaf:${leaf.id}`} transform={leafTransform(c.base, c.leafRot)} opacity={fadeOut(c.leafDecline)}>
-      {leaf.depth > -0.5 && look.shadow > 0 && <path d={art.outline} fill={SHADOW} opacity={f2(Math.min(0.3, 0.1 * castShadow(look)))} transform={`translate(${f1(off.x)} ${f1(off.y)})`} />}
       <path d={art.far} fill={colors.far} />
       <path d={art.near} fill={colors.near} />
       {/* shared gradient (see LEAF_SHADE_DEFS): deeper green where the blade leaves the stem, paler toward the tip */}
@@ -339,9 +338,6 @@ export function PitcherArtwork({ pitcher, appearance, seed, tendrilColor, youth,
           <path d={lid.path} />
         </clipPath>
       </defs>
-      {pitcher.depth > -0.5 && look.shadow > 0 && (
-        <path d={art.outline} fill={SHADOW} opacity={f2(Math.min(0.34, 0.13 * castShadow(look)))} transform={`translate(${f2(0.064 * ld.x * pitcher.facing * (1 + 0.3 * pitcher.depth))} ${f2(0.06 * ld.y)})`} />
-      )}
       {art.hairs && <path d={art.hairs} fill="none" stroke={pal.stroke} strokeWidth={0.0035} strokeOpacity={f2(0.6 * edge)} strokeLinecap="round" />}
       {art.wings && <path d={art.wings} fill={pal.wing} stroke={pal.stroke} strokeWidth={0.004} strokeOpacity={f2(0.6 * edge)} />}
       {art.fringe && <path d={art.fringe} fill="none" stroke={pal.stroke} strokeWidth={0.004} strokeOpacity={f2(0.55 * edge)} strokeLinecap="round" />}
