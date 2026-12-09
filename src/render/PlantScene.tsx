@@ -277,7 +277,8 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     const c = cam.current;
     // (never so far out that the view is taller than the room, or, where the backdrop has no side walls, wider than it)
     const least = Math.max(h / (r.y1 - y0), walled ? 0 : w / (r.x1 - r.x0));
-    minZoom.current = Math.max(least, fitTarget(true).k * ZOOM_OUT);
+    const fitAll = fitTarget(true);
+    minZoom.current = Math.max(least, fitAll.k * ZOOM_OUT);
     const k = Math.max(c.k, minZoom.current);
     if (k !== c.k) {
       // zoom about the middle of the view
@@ -288,7 +289,16 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     // how far past the back wall's corners the widest view reaches (a tenth of the wall at least, so the corners can be seen)
     const ex = walled ? Math.max((r.x1 - r.x0) * 0.1, (w / minZoom.current - (r.x1 - r.x0)) / 2 + (r.x1 - r.x0) * 0.1) : 0;
     c.x = Math.max(w - (r.x1 + ex) * k, Math.min(-(r.x0 - ex) * k, c.x));
-    c.y = Math.max(h - r.y1 * k, Math.min(-y0 * k, c.y));
+    // Downwards the stand's feet set the limit: below them there is only floor, and scrolling down it showed how
+    // large and empty the room is. At the widest view the feet stay where the whole-plant view puts them (less a
+    // little slack, 6% of the screen); zoomed in to twice that or more they can be brought up to just above the
+    // middle of the screen, to look at the stand.
+    const foot = floorRef.current;
+    const widest = h / 2 + (fitAll.y + foot * fitAll.k - h / 2) * (minZoom.current / fitAll.k) - h * 0.06;
+    const near = Math.min(widest, h * 0.45);
+    const t = Math.max(0, Math.min(1, k / minZoom.current - 1));
+    const least_y = widest + (near - widest) * t - foot * k;
+    c.y = Math.max(Math.max(h - r.y1 * k, least_y), Math.min(-y0 * k, c.y));
   };
   /** The camera the plant's layer was last painted for, and the view's size then. */
   const painted = useRef<{ x: number; y: number; k: number; w: number; h: number; mx: number; my: number } | null>(null);
@@ -1157,7 +1167,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       if (!p || pitcherGone >= 1) continue;
       items.push({
         z: rankOf('pitcher', p.id),
-        el: <PitcherView key={p.id} look={organLook} lod={view.all ? 0 : lodFor(p.size * lodK, 30, 10)} plant={plant} leaf={leaf} pitcher={p} appearance={p.appearance} clockKey={key} selected={selectedId === p.id} uid={uid} />,
+        el: <PitcherView key={p.id} look={organLook} lod={0} plant={plant} leaf={leaf} pitcher={p} appearance={p.appearance} clockKey={key} selected={selectedId === p.id} uid={uid} />,
       });
     }
     items.sort((a, b) => a.z - b.z);
