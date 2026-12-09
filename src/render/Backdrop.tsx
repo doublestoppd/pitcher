@@ -29,6 +29,7 @@ const W = 1600;
 const H = 1000;
 /** Width of the back wall's artwork, and the height in it at which the wall meets the floor. */
 export const ROOM_W = W;
+export const ROOM_H = H;
 export const ROOM_FLOOR = 842;
 
 /**
@@ -314,7 +315,7 @@ export const FarBackdrop = memo(
         viewBox={`0 0 ${W} ${H}`}
         width={W}
         height={H}
-        style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none', transformOrigin: '0 0' }}
+        style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none', transformOrigin: '0 0', willChange: 'transform' }}
       >
         <g transform={fromLeft ? undefined : `translate(${W} 0) scale(-1 1)`}>{art}</g>
       </svg>

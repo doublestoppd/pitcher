@@ -299,6 +299,7 @@ export function App() {
     if (!auto) return;
     let raf = 0;
     let last = performance.now();
+    let drawn = 0;
     const tick = (ms: number): void => {
       const full = Math.min(0.1, (ms - last) / 1000) * speed;
       last = ms;
@@ -313,11 +314,22 @@ export function App() {
         setLastSolve(dbg);
         setVersion((v) => v + 1);
       }
-      setClock(plantRef.current.clock);
+      // Growth is redrawn in steps too small to see (a hundredth of a plastochron moves a growing leaf a fraction
+      // of a pixel) and at most 30 times a second: redrawing the whole plant on every frame starves its sway.
+      const now = plantRef.current.clock;
+      if (dbg || (Math.abs(now - shown.current) >= 0.01 && ms - drawn >= 32)) {
+        shown.current = now;
+        drawn = ms;
+        setClock(now);
+      }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      shown.current = plantRef.current.clock;
+      setClock(plantRef.current.clock);
+    };
   }, [auto, speed]);
 
   /* ------------------------------------------------ real time and saving */

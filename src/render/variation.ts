@@ -27,12 +27,11 @@ const FADE_FROM = 0.55;
 let tile: { canvas: HTMLCanvasElement; url: string } | null | undefined;
 
 /**
- * A CSS background layer that covers the field with neutral grey away from the plant, so the
- * empty wall and table keep their plain colour: clear inside the ellipse, grey beyond it.
- * Centre and radii are in screen pixels.
+ * A CSS background layer that covers the field with neutral grey toward the edge of its box, so the
+ * empty wall and table keep their plain colour: clear in the middle of the ellipse that fills the
+ * box, grey at its edge and beyond.
  */
-export const variationFade = (cx: number, cy: number, rx: number, ry: number): string =>
-  `radial-gradient(ellipse ${rx.toFixed(0)}px ${ry.toFixed(0)}px at ${cx.toFixed(0)}px ${cy.toFixed(0)}px, rgba(128,128,128,0) ${Math.round(FADE_FROM * 100)}%, rgb(128,128,128) 100%)`;
+export const variationFade = (): string => `radial-gradient(ellipse closest-side at 50% 50%, rgba(128,128,128,0) ${Math.round(FADE_FROM * 100)}%, rgb(128,128,128) 100%)`;
 
 /** Radius of that ellipse along one axis, from half the plant's extent on it (world units in, world units out). */
 export const variationReach = (half: number): number => (half + 40) * 1.3;

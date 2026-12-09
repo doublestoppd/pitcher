@@ -8,9 +8,9 @@ import { NO_SWAY, chainPose, leafDecline, pitcherDecline } from '../engine/pose'
 import type { Sway } from '../engine/pose';
 import type { SolveDebug } from '../engine/solver';
 import { getIndex, plantBounds } from '../engine/spatial';
-import { STEM_DURATION } from '../engine/types';
+import { LEAF_DURATION, STEM_DURATION } from '../engine/types';
 import type { Leaf, Plant, Vec } from '../engine/types';
-import { FarBackdrop, ROOM_FLOOR, ROOM_W, Vignette, WALL, WorldBackdrop, glowStyle, hasWalls, roomAt } from './Backdrop';
+import { FarBackdrop, ROOM_FLOOR, ROOM_H, ROOM_W, Vignette, WALL, WorldBackdrop, glowStyle, hasWalls, roomAt } from './Backdrop';
 import type { Room } from './Backdrop';
 import { LAMP_REACH, LampView, lampHeight } from './Lamp';
 import { AmbientAudio } from './ambientAudio';
@@ -46,6 +46,8 @@ export interface SceneHandle {
  * the pedestal's foot, so there is floor behind it. Drawing only.
  */
 const WALL_BACK = 130;
+/** The back wall's layer is never painted larger than this many times its artwork (1600 by 1000); closer in, it is stretched. */
+const FAR_MAX_SCALE = 2.2;
 
 interface Props {
   plant: Plant;
@@ -149,6 +151,12 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   const floorRef = useRef(plant.scene.groundY);
   const audio = useRef<AmbientAudio | null>(null);
   const cam = useRef<Camera>({ x: 0, y: 0, k: 1 });
+  /** The view's size in pixels, read once and again after a resize: asking the browser on every frame makes it lay the page out each time. */
+  const vp = useRef({ w: 0, h: 0 });
+  const size = (): { w: number; h: number } => {
+    if (!vp.current.w && svgRef.current) vp.current = { w: svgRef.current.clientWidth, h: svgRef.current.clientHeight };
+    return vp.current.w ? vp.current : { w: 800, h: 600 };
+  };
   /** The room the plant stands in (world units), and the plant it was sized for. */
   const roomRef = useRef<Room>(roomAt(1, plant.scene.groundY));
   const roomOf = useRef<{ plant: Plant | null; scale: number }>({ plant: null, scale: 0 });
@@ -169,8 +177,8 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     let region = v.region;
     if (interactive) {
       const svg = svgRef.current;
-      const w = (svg?.clientWidth || 800) / c.k;
-      const h = (svg?.clientHeight || 600) / c.k;
+      const w = size().w / c.k;
+      const h = size().h / c.k;
       const x0 = -c.x / c.k;
       const y0 = -c.y / c.k;
       if (!region || bucket !== v.bucket || x0 < region.x0 || y0 < region.y0 || x0 + w > region.x1 || y0 + h > region.y1) {
@@ -183,13 +191,40 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       setView(next);
     }
   };
+  /** The size the back wall's layer was last painted at (as a scale of its artwork), and the timer that repaints it once a zoom has settled. */
+  const farScale = useRef(0);
+  const farSettle = useRef(0);
+  useEffect(() => () => window.clearTimeout(farSettle.current), []);
+  /** Where the colour-variation layer lies: its top left corner in the world, and the world units one of its pixels covers. */
+  const tintAt = useRef({ x: 0, y: 0, f: 1 });
+  /**
+   * Paint the colour-variation layer for the plant as it now stands: a box round an ellipse about the plant
+   * (with room to spare), the field tiled in it from the world's origin and fading to nothing at the
+   * ellipse's edge. The field is all soft shapes, so the layer is kept small and stretched.
+   */
+  const layTint = (): void => {
+    const tint = tintRef.current;
+    if (!tint) return;
+    const b = tintBox.current;
+    const rx = variationReach((b.maxX - b.minX) / 2);
+    const ry = variationReach((b.maxY - b.minY) / 2);
+    const x = (b.minX + b.maxX) / 2 - rx;
+    const y = (b.minY + b.maxY) / 2 - ry;
+    const f = Math.max(1, (Math.max(rx, ry) * 2) / 900);
+    tintAt.current = { x, y, f };
+    tint.style.width = `${((rx * 2) / f).toFixed(1)}px`;
+    tint.style.height = `${((ry * 2) / f).toFixed(1)}px`;
+    tint.style.backgroundImage = `${variationFade()}, url(${tint.dataset.tile})`;
+    tint.style.backgroundSize = `auto, ${(TILE_WORLD / f).toFixed(2)}px`;
+    tint.style.backgroundPosition = `0 0, ${(-x / f).toFixed(2)}px ${(-y / f).toFixed(2)}px`;
+  };
   /** The furthest out the camera may zoom: the view never takes in more than the room. */
   const minZoom = useRef(0.05);
   /** Keep the camera inside the room: no zooming out past its walls, no panning beyond them. */
   const confine = (): void => {
     const svg = svgRef.current;
-    const w = svg?.clientWidth || 800;
-    const h = svg?.clientHeight || 600;
+    const w = size().w;
+    const h = size().h;
     const r = roomRef.current;
     // a room with walls lets the eye go a little past its corners, to the side walls and the ceiling
     const walled = hasWalls(lookRef.current);
@@ -218,29 +253,50 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     if (far) {
       // the back wall is part of the room: it moves and scales with everything else (on a layer of its own, so the swaying plant does not repaint it)
       const r = roomRef.current;
-      far.style.transform = `translate(${(c.x + r.x0 * c.k).toFixed(2)}px, ${(c.y + r.y0 * c.k).toFixed(2)}px) scale(${(c.k * r.scale).toFixed(5)})`;
+      // The layer is painted once at a size close to the one it is shown at, then only moved and stretched by the
+      // compositor. When the zoom has changed enough for that to show, it is painted again at the new size.
+      const target = c.k * r.scale;
+      const want = Math.min(target, FAR_MAX_SCALE);
+      const commit = (v: number): void => {
+        farScale.current = v;
+        far.style.width = `${(ROOM_W * v).toFixed(1)}px`;
+        far.style.height = `${(ROOM_H * v).toFixed(1)}px`;
+      };
+      window.clearTimeout(farSettle.current);
+      const ratio = farScale.current ? want / farScale.current : 0;
+      if (ratio > 1.3 || ratio < 0.6) commit(want);
+      else if (Math.abs(ratio - 1) > 0.02)
+        farSettle.current = window.setTimeout(() => {
+          commit(want);
+          const now = cam.current;
+          far.style.transform = `translate(${(now.x + roomRef.current.x0 * now.k).toFixed(2)}px, ${(now.y + roomRef.current.y0 * now.k).toFixed(2)}px) scale(${((now.k * roomRef.current.scale) / want).toFixed(5)})`;
+        }, 220);
+      far.style.transform = `translate(${(c.x + r.x0 * c.k).toFixed(2)}px, ${(c.y + r.y0 * c.k).toFixed(2)}px) scale(${(target / farScale.current).toFixed(5)})`;
     }
     // the colour-variation field is fixed to the world: it moves and scales with the plant
     const tint = tintRef.current;
     if (tint) {
-      // an ellipse about the plant (with room to spare), outside which the field fades to nothing
-      const b = tintBox.current;
-      const rx = variationReach((b.maxX - b.minX) / 2) * c.k;
-      const ry = variationReach((b.maxY - b.minY) / 2) * c.k;
-      tint.style.backgroundImage = `${variationFade(c.x + ((b.minX + b.maxX) / 2) * c.k, c.y + ((b.minY + b.maxY) / 2) * c.k, rx, ry)}, url(${tint.dataset.tile})`;
-      tint.style.backgroundSize = `auto, ${(TILE_WORLD * c.k).toFixed(1)}px`;
-      tint.style.backgroundPosition = `0 0, ${c.x.toFixed(1)}px ${c.y.toFixed(1)}px`;
+      // the layer is painted once (see `layTint`); the camera only moves and stretches it, which the compositor does without repainting
+      const t = tintAt.current;
+      tint.style.transform = `translate(${(c.x + t.x * c.k).toFixed(2)}px, ${(c.y + t.y * c.k).toFixed(2)}px) scale(${(c.k * t.f).toFixed(5)})`;
     }
     syncView();
   };
   useEffect(() => {
     if (!interactive) return;
     const onResize = (): void => {
+      vp.current = { w: 0, h: 0 };
       viewRef.current = { ...viewRef.current, region: null };
-      syncView();
+      applyCamera();
     };
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    // the view also changes size without the window doing so (the advanced panel opening beside it)
+    const ro = new ResizeObserver(onResize);
+    if (svgRef.current) ro.observe(svgRef.current);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      ro.disconnect();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [interactive]);
 
@@ -249,8 +305,8 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   /** The camera that frames the plant (with its supports when `all`) in the space the controls leave free. */
   const fitTarget = (all: boolean): Camera & { w: number; h: number } => {
     const svg = svgRef.current;
-    const w = svg?.clientWidth || 800;
-    const h = svg?.clientHeight || 600;
+    const w = size().w;
+    const h = size().h;
     const b = plantBounds(plantRef.current, all);
     if (lampRef.current !== null) b.minY = Math.min(b.minY, lampRef.current - LAMP_REACH);
     const pad = interactive ? Math.min(46, w * 0.06) : 10;
@@ -312,7 +368,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       const svg = svgRef.current;
       if (!svg) return;
       cancelAnimationFrame(glide.current);
-      cam.current = { k: 1.6, x: svg.clientWidth / 2, y: svg.clientHeight * 0.72 };
+      cam.current = { k: 1.6, x: size().w / 2, y: size().h * 0.72 };
       applyCamera();
     },
     focus(p, zoom) {
@@ -321,7 +377,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       cancelAnimationFrame(glide.current);
       const k = zoom ?? Math.max(cam.current.k, 3);
       const ins = insetRef.current ?? { top: 0, right: 0, bottom: 0, left: 0 };
-      cam.current = { k, x: (ins.left + svg.clientWidth - ins.right) / 2 - p.x * k, y: (ins.top + svg.clientHeight - ins.bottom) / 2 - p.y * k };
+      cam.current = { k, x: (ins.left + size().w - ins.right) / 2 - p.x * k, y: (ins.top + size().h - ins.bottom) / 2 - p.y * k };
       applyCamera();
     },
     focusOrgan(id, fill = 0.5) {
@@ -331,8 +387,8 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       if (!svg || !first) return false;
       cancelAnimationFrame(glide.current);
       const ins = insetRef.current ?? { top: 0, right: 0, bottom: 0, left: 0 };
-      const fw = Math.max(svg.clientWidth / 3, svg.clientWidth - ins.left - ins.right);
-      const fh = Math.max(svg.clientHeight / 3, svg.clientHeight - ins.top - ins.bottom);
+      const fw = Math.max(size().w / 3, size().w - ins.left - ins.right);
+      const fh = Math.max(size().h / 3, size().h - ins.top - ins.bottom);
       const goal = { x: ins.left + fw / 2, y: ins.top + fh / 2 };
       /** Where the organ is right now: on screen, and in world units under the current camera. */
       const where = (el: Element): { sx: number; sy: number; wx: number; wy: number; w: number; h: number } => {
@@ -417,7 +473,10 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   useEffect(() => () => cancelAnimationFrame(glide.current), []);
   useEffect(() => {
     if (interactive) return;
-    const ro = new ResizeObserver(() => fit());
+    const ro = new ResizeObserver(() => {
+      vp.current = { w: 0, h: 0 };
+      fit();
+    });
     // (cards in the gallery: refit when the card changes size)
     if (svgRef.current) ro.observe(svgRef.current);
     return () => ro.disconnect();
@@ -571,8 +630,8 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       const svg = svgRef.current;
       const x0 = -cam.current.x / k;
       const y0 = -cam.current.y / k;
-      const x1 = x0 + (svg?.clientWidth ?? 0) / k;
-      const y1 = y0 + (svg?.clientHeight ?? 0) / k;
+      const x1 = x0 + size().w / k;
+      const y1 = y0 + size().h / k;
       const wind = lookRef.current.wind;
       const pass = ++frame.current.pass;
       frame.current.posedAt = t === null ? -10 : frame.current.now;
@@ -658,9 +717,9 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       if (life && !skip) {
         const svg = svgRef.current;
         const k = cam.current.k;
-        const view = { cx: ((svg?.clientWidth ?? 0) / 2 - cam.current.x) / k, cy: ((svg?.clientHeight ?? 0) / 2 - cam.current.y) / k, k };
+        const view = { cx: (size().w / 2 - cam.current.x) / k, cy: (size().h / 2 - cam.current.y) / k, k };
         const loud = life.step(ms / 1000, plantRef.current, clockRef.current, lk.wind, view, {
-          onDrip: (x, strength) => audio.current?.drip(((x - view.cx) * k) / Math.max(200, svg?.clientWidth ?? 800) * 2, strength),
+          onDrip: (x, strength) => audio.current?.drip(((x - view.cx) * k) / Math.max(200, size().w) * 2, strength),
         }, floorRef.current);
         audio.current?.setBuzz(loud);
       }
@@ -778,7 +837,10 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     const pitcherGone = lp ? pitcherDecline(plant, lp, clock) : 0;
     // growing organs follow the exact clock, dying ones a coarser one, everything else is settled and never re-rendered
     const key = clock - leaf.bornAt <= SETTLE_AGE ? clock : leafGone > 0 || pitcherGone > 0 ? Math.round(clock * 8) / 8 : SETTLED;
-    items.push({ z: rankOf('leaf', leaf.id), el: <LeafView key={leaf.id} fine={view.all || leaf.length * leaf.lengthFactor * lodK >= 90} wear={Math.min(3, Math.floor(Math.max(0, clock - leaf.bornAt) / 26))} shadeId={`${uid}-ls`} look={look} lod={leafLod} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === leaf.id} /> });
+    // A leaf is full size long before its pitcher is: from then until the pitcher has opened it changes only in
+    // colour and in the thickness of the stem it clasps, slowly, and a coarser clock redraws it eight times less often.
+    const leafKey = key === clock && clock - leaf.bornAt > LEAF_DURATION + 0.2 ? Math.round(clock * 8) / 8 : key;
+    items.push({ z: rankOf('leaf', leaf.id), el: <LeafView key={leaf.id} fine={view.all || leaf.length * leaf.lengthFactor * lodK >= 90} wear={Math.min(3, Math.floor(Math.max(0, clock - leaf.bornAt) / 26))} shadeId={`${uid}-ls`} look={look} lod={leafLod} plant={plant} leaf={leaf} clockKey={leafKey} selected={selectedId === leaf.id} /> });
     const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
     if (!t || t.bornAt > clock) continue;
     items.push({ z: rankOf('tendril', t.id), el: <TendrilView key={t.grip ? `${t.id}@${Math.round(t.grip.x)},${Math.round(t.grip.y)}` : t.id} look={look} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === t.id} /> });
@@ -838,13 +900,15 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   const tintUrl = interactive && look.variation > 0 ? (variationTile()?.url ?? null) : null;
   useLayoutEffect(() => {
     tintBox.current = plantBounds(plant, false);
+    layTint();
     if (tintUrl) applyCamera();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tintUrl, plant, version]);
   return (
     <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', isolation: 'isolate', background: plain ? PAPER : WALL }}>
       {!plain && <FarBackdrop ref={farRef} style={look.backdrop} seed={plant.seed} uid={uid} fromLeft={lightDir(look).x >= 0} light={skyLight} warm={skyWarm} />}
-      {!plain && <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', opacity: 0.12 + 0.88 * skyLight, ...glowStyle(look) }} />}
+      {/* a layer of its own (the transform): its wide blurred edge is costly to paint and must not be repainted under the swaying plant */}
+      {!plain && <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', opacity: 0.12 + 0.88 * skyLight, transform: 'translateZ(0)', willChange: 'transform', ...glowStyle(look) }} />}
       <svg ref={svgRef} className="scene" data-culled={culled} style={{ touchAction: 'none', cursor: interactive ? 'grab' : 'default' }} width="100%" height="100%">
         {plain && (
           <defs>
@@ -873,7 +937,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
         <div
           ref={tintRef}
           data-tile={tintUrl}
-          style={{ position: 'absolute', inset: 0, pointerEvents: 'none', mixBlendMode: 'soft-light', opacity: Math.min(1, look.variation) * (0.3 + 0.7 * skyLight), backgroundRepeat: 'no-repeat, repeat' }}
+          style={{ position: 'absolute', left: 0, top: 0, transformOrigin: '0 0', willChange: 'transform', pointerEvents: 'none', mixBlendMode: 'soft-light', opacity: Math.min(1, look.variation) * (0.3 + 0.7 * skyLight), backgroundRepeat: 'no-repeat, repeat' }}
         />
       )}
       {/* night in a room with windows: the whole picture dims and cools; dawn and dusk warm it a little */}
