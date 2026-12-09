@@ -1,3 +1,4 @@
+import { PEDESTAL_HEIGHT } from './types';
 import { cubic, emptyBounds, growBounds } from './geometry';
 import type { Bounds } from './geometry';
 import { matureLeaf } from './leafShape';
@@ -198,7 +199,7 @@ export function plantBounds(plant: Plant, supports = true): Bounds {
   const s = plant.scene;
   growBounds(b, -s.potWidth / 2 - 10, 0);
   // the pedestal belongs in the picture (a trailing plant's tall stand is not followed all the way down)
-  growBounds(b, s.potWidth / 2 + 10, Math.min(s.groundY, s.potHeight + 170) + 6);
+  growBounds(b, s.potWidth / 2 + 10, Math.min(s.groundY, s.potHeight + PEDESTAL_HEIGHT + 20) + 6);
   for (const c of getIndex(plant).all) growBounds(b, c.x, c.y, c.r + 4);
   for (const sup of supports ? s.supports : []) {
     growBounds(b, sup.x - sup.width / 2 - 8, -sup.height - 8);

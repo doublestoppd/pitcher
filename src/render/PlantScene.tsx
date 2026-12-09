@@ -41,6 +41,12 @@ export interface SceneHandle {
   exportSvg(): { svg: string; width: number; height: number; x: number; y: number };
 }
 
+/**
+ * The pedestal stands out in the room, not against the wall: the wall meets the floor this far above
+ * the pedestal's foot, so there is floor behind it. Drawing only.
+ */
+const WALL_BACK = 130;
+
 interface Props {
   plant: Plant;
   /** Bumped by the owner whenever the plant object was mutated. */
@@ -266,10 +272,10 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     const left = -t.x / t.k;
     const right = (t.w - t.x) / t.k;
     const top = -t.y / t.k;
-    const need = Math.max(0.5, (Math.max(-left, right) / (ROOM_W / 2)) * 1.04, ((floorRef.current - top) / ROOM_FLOOR) * 1.04);
+    const need = Math.max(0.5, (Math.max(-left, right) / (ROOM_W / 2)) * 1.04, ((floorRef.current - WALL_BACK - top) / ROOM_FLOOR) * 1.04);
     const held = roomOf.current.plant === plantRef.current ? roomOf.current.scale : 0;
     const scale = need <= held ? held : Math.pow(1.3, Math.ceil(Math.log(need) / Math.log(1.3) - 1e-9));
-    const floor = floorRef.current;
+    const floor = floorRef.current - WALL_BACK;
     if (roomOf.current.plant !== plantRef.current || scale !== roomRef.current.scale || floor !== roomRef.current.floor) {
       roomOf.current = { plant: plantRef.current, scale };
       roomRef.current = roomAt(scale, floor);
@@ -854,7 +860,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
           <clipPath id={`${uid}-soil`}>
             <rect x={-20000} y={-40000} width={40000} height={40000.4} />
           </clipPath>
-          {!plain && <WorldBackdrop uid={uid} look={look} groundY={floorY} room={hasWalls(look) ? room : null} />}
+          {!plain && <WorldBackdrop uid={uid} look={look} groundY={floorY - WALL_BACK} footY={floorY} room={hasWalls(look) ? room : null} />}
           {grid}
           {lampY !== null && <LampView uid={uid} y={lampY} on={day!.lampOn} ceiling={hasWalls(look) ? room.y0 : null} />}
           <PotView plant={plant} uid={uid} scene={floorScene} look={look} mossy={Math.min(3, Math.floor(clock / 45))} />

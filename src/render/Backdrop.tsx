@@ -370,12 +370,14 @@ interface WorldProps {
   uid: string;
   look: Look;
   groundY: number;
+  /** Where the pedestal's foot stands on the floor (the plant's shadow falls there). Defaults to the foot of the wall. */
+  footY?: number;
   /** The room, when the backdrop has walls: side walls and a ceiling are drawn round the back wall. */
   room?: Room | null;
 }
 
 /** The surface the pot stands on, in world space so it pans and zooms with the plant. */
-export const WorldBackdrop = memo(function WorldBackdrop({ uid, look, groundY, room = null }: WorldProps) {
+export const WorldBackdrop = memo(function WorldBackdrop({ uid, look, groundY, footY = groundY + 20, room = null }: WorldProps) {
   const ld = lightDir(look);
   // light pooling on the table, and the long soft shadow the plant throws across it
   const reach = Math.max(-1, Math.min(1, ld.x / Math.max(0.35, ld.y)));
@@ -405,8 +407,8 @@ export const WorldBackdrop = memo(function WorldBackdrop({ uid, look, groundY, r
       <rect x={room ? room.x0 : -30000} y={groundY - 60} width={room ? room.x1 - room.x0 : 60000} height={60} fill={`url(#${uid}-edge)`} />
       <rect x={-30000} y={groundY} width={60000} height={30000} fill={`url(#${uid}-table)`} />
       <path d={`M-30000 ${groundY}H30000`} stroke="#fff7df" strokeOpacity={0.55} strokeWidth={1.2} />
-      <ellipse cx={-reach * 240} cy={groundY + 120} rx={620} ry={130} fill={`url(#${uid}-pool)`} />
-      <ellipse cx={reach * 150} cy={groundY + 26} rx={250 + Math.abs(reach) * 120} ry={34} fill={`url(#${uid}-cast)`} />
+      <ellipse cx={-reach * 240} cy={footY + 100} rx={620} ry={130} fill={`url(#${uid}-pool)`} />
+      <ellipse cx={reach * 150} cy={footY + 6} rx={250 + Math.abs(reach) * 120} ry={34} fill={`url(#${uid}-cast)`} />
       {room && <Walls uid={uid} room={room} lit={ld.x >= 0 ? 'left' : 'right'} />}
     </g>
   );
