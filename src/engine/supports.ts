@@ -1,30 +1,44 @@
 import type { SceneConfig, Support, Vec } from './types';
 
 /**
- * Supports are scene objects the player places: stakes, trellis panels and
- * arches. Only FUTURE growth responds to them — a vine tip that comes within
- * reach follows the nearest rail; stored geometry never moves.
+ * The support is the wrought-iron stand the pot sits in: two uprights joined
+ * by cross bars and an arched top. (A rod up the middle was tried: every stem bunched on it.) Its ironwork
+ * above the soil is what a plant can climb. Only FUTURE growth responds to it:
+ * a vine tip that comes within reach follows the nearest bar; stored geometry
+ * never moves.
  */
 
 /** Distance within which a growing tip takes hold of a support. */
 export const SUPPORT_REACH = 85;
 
-/** The rails of a support as world-space polylines (the soil line is y = 0, up is negative y). */
+/** Default distance between a stand's uprights: room for the pot and a hand's width either side. */
+export const SHELF_WIDTH = 190;
+
+/** Where a stand's parts are (the soil line is y = 0, up is negative y): the top of its uprights, where the arch springs, and the heights of its cross bars. */
+export function shelfShape(s: Support): { h: number; w: number; spring: number; bars: number[] } {
+  const h = Math.max(60, s.height);
+  const w = Math.max(40, s.width);
+  // the arch is half an ellipse on top of the uprights, never taller than a third of the stand
+  const spring = h - Math.min(w / 2, h / 3);
+  // cross bars about every 150 units, the top one where the arch springs
+  const n = Math.max(1, Math.round(spring / 150));
+  const bars: number[] = [];
+  for (let i = 1; i <= n; i++) bars.push((spring * i) / n);
+  return { h, w, spring, bars };
+}
+
+/** The bars of a support a plant can hold, as world-space polylines. */
 export function supportRails(s: Support): Vec[][] {
-  const h = Math.max(20, s.height);
-  const w = Math.max(20, s.width);
-  if (s.kind === 'stake') return [[{ x: s.x, y: 0 }, { x: s.x, y: -h }]];
-  if (s.kind === 'arch') {
-    const pts: Vec[] = [];
-    for (let i = 0; i <= 24; i++) {
-      const a = Math.PI - (i / 24) * Math.PI;
-      pts.push({ x: s.x + (w / 2) * Math.cos(a), y: -h * Math.sin(a) });
-    }
-    return [pts];
-  }
+  const { h, w, spring, bars } = shelfShape(s);
   const rails: Vec[][] = [];
-  for (const k of [-0.5, 0, 0.5]) rails.push([{ x: s.x + k * w, y: 0 }, { x: s.x + k * w, y: -h }]);
-  for (const k of [1 / 3, 2 / 3, 1]) rails.push([{ x: s.x - w / 2, y: -h * k }, { x: s.x + w / 2, y: -h * k }]);
+  for (const k of [-0.5, 0.5]) rails.push([{ x: s.x + k * w, y: 0 }, { x: s.x + k * w, y: -spring }]);
+  for (const y of bars) rails.push([{ x: s.x - w / 2, y: -y }, { x: s.x + w / 2, y: -y }]);
+  const arch: Vec[] = [];
+  for (let i = 0; i <= 16; i++) {
+    const a = Math.PI - (i / 16) * Math.PI;
+    arch.push({ x: s.x + (w / 2) * Math.cos(a), y: -spring - (h - spring) * Math.sin(a) });
+  }
+  rails.push(arch);
   return rails;
 }
 

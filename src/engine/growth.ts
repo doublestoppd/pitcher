@@ -8,6 +8,7 @@ import { HABIT_TRAITS, refreshGrips, solveExtension } from './solver';
 import type { SolveDebug } from './solver';
 import { getIndex, invalidateIndex, stemCircles } from './spatial';
 import { DATA_FORMAT_VERSION, GROWTH_ALGORITHM_VERSION, PEDESTAL_HEIGHT } from './types';
+import { SHELF_WIDTH } from './supports';
 import type { Genome, GrowthEvent, Plant, PlantStage, SolverConfig, Support, SupportKind, Vine } from './types';
 
 /**
@@ -28,12 +29,9 @@ function sceneFor(genome: Genome): Plant['scene'] {
     potHeight,
     // every pot stands on a pedestal; trailing plants on a tall one so vines have room to hang
     groundY: genome.habit === 'trailing' ? potHeight + 560 : potHeight + PEDESTAL_HEIGHT,
-    // every pot comes with a small trellis of about its own size; climbers also start with a stake
-    // about three quarters as tall as the main vine will get
-    supports: [
-      { id: 's0', kind: 'trellis', x: 0, height: 120, width: 96 },
-      ...(genome.habit === 'climbing' ? [{ id: 's1', kind: 'stake' as const, x: 0, height: Math.round(genome.vineLength * genome.internodeLength * HABIT_TRAITS.climbing.internode * 0.72), width: 0 }] : []),
-    ],
+    // every pot sits in a wrought-iron stand: a low one, or for a climber one about three quarters as tall as
+    // the main vine will get
+    supports: [{ id: 's0', kind: 'shelf', x: 0, height: genome.habit === 'climbing' ? Math.round(genome.vineLength * genome.internodeLength * HABIT_TRAITS.climbing.internode * 0.72) : 240, width: SHELF_WIDTH }],
   };
 }
 
@@ -535,7 +533,7 @@ export function addSupport(plant: Plant, kind: SupportKind, x: number): Support 
   const g = plant.genome;
   const tall = Math.round(g.vineLength * g.internodeLength * 0.7);
   const n = plant.scene.supports.reduce((m, s) => Math.max(m, parseInt(s.id.slice(1), 10) + 1), 0);
-  const support: Support = { id: `s${n}`, kind, x, height: kind === 'stake' ? tall : Math.round(tall * 0.6), width: kind === 'stake' ? 0 : kind === 'arch' ? 420 : 260 };
+  const support: Support = { id: `s${n}`, kind, x, height: tall, width: SHELF_WIDTH };
   plant.scene = { ...plant.scene, supports: [...plant.scene.supports, support] };
   refreshGrips(plant);
   record(plant, { type: 'support', note: `add ${kind} ${support.id}` });

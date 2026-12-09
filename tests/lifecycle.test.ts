@@ -110,7 +110,7 @@ describe('supports', () => {
   const climbs = (habit: 'spreading' | 'arching'): void => {
     const free = createPlant(21, { habit, maxVines: 1, vineLength: 40 }, DEFAULT_SOLVER);
     const staked = createPlant(21, { habit, maxVines: 1, vineLength: 40 }, DEFAULT_SOLVER);
-    addSupport(staked, 'stake', 30);
+    addSupport(staked, 'shelf', 30);
     staked.scene.supports[0].height = 1500;
     growNodes(free, 60, DEFAULT_SOLVER);
     growNodes(staked, 60, DEFAULT_SOLVER);
@@ -126,13 +126,28 @@ describe('supports', () => {
   it('placing a support never moves existing geometry', () => {
     const p = growPlantTo(5, 30, DEFAULT_SOLVER);
     const before = JSON.stringify([p.nodes, p.leaves, p.pitchers]);
-    addSupport(p, 'trellis', 120);
-    addSupport(p, 'arch', -200);
+    addSupport(p, 'shelf', 120);
+    addSupport(p, 'shelf', -200);
     expect(JSON.stringify([p.nodes, p.leaves, p.pitchers])).toBe(before);
   });
 });
 
 describe('save migration', () => {
+  it('gives a plant saved with stakes, trellises or arches the one stand instead, without moving it', () => {
+    const p = growPlantTo(8, 40, DEFAULT_SOLVER, { habit: 'climbing' });
+    const file = JSON.parse(serializePlant(p, DEFAULT_SOLVER));
+    file.plant.scene.supports = [
+      { id: 's0', kind: 'trellis', x: 0, height: 120, width: 96 },
+      { id: 's1', kind: 'stake', x: 40, height: 900, width: 0 },
+      { id: 's2', kind: 'arch', x: -200, height: 500, width: 420 },
+    ];
+    const loaded = deserializePlant(JSON.stringify(file)).plant;
+    expect(loaded.scene.supports).toEqual([{ id: 's0', kind: 'shelf', x: 0, height: 900, width: 190 }]);
+    expect(JSON.stringify([loaded.nodes, loaded.leaves, loaded.pitchers])).toBe(JSON.stringify([p.nodes, p.leaves, p.pitchers]));
+    // no tendril is left holding a bar that is not there
+    for (const t of Object.values(loaded.tendrils)) if (t.grip) expect(nearestSupport(loaded.scene, t.grip, 1.5)).not.toBeNull();
+  });
+
   it('upgrades a version-1 plant', () => {
     const p = growPlantTo(9, 30, DEFAULT_SOLVER);
     const file = JSON.parse(serializePlant(p, DEFAULT_SOLVER));
@@ -151,7 +166,8 @@ describe('save migration', () => {
     file.plant.scene.trellisX = 12;
     for (const v of Object.values(file.plant.vines) as Array<Record<string, unknown>>) delete v.maxNodes;
     const loaded = deserializePlant(JSON.stringify(file)).plant;
-    expect(loaded.scene.supports).toEqual([expect.objectContaining({ kind: 'stake', x: 12 })]);
+    // the old trellis line becomes the stand the pot sits in
+    expect(loaded.scene.supports).toEqual([expect.objectContaining({ kind: 'shelf', x: 0 })]);
     expect(loaded.genome.vineLength).toBe(createGenome(9).vineLength);
     expect(loaded.ageing).toBe(false); // an old plant is not suddenly made to shed
     for (const l of Object.values(loaded.leaves)) expect(l.lifespan).toBeGreaterThan(90);
@@ -201,7 +217,7 @@ describe('tendrils on supports', () => {
     let bare = 0;
     for (const seed of [3, 8, 14, 21]) {
       const p = createPlant(seed, { habit: 'climbing', vineLength: 40 }, DEFAULT_SOLVER);
-      addSupport(p, 'trellis', 0);
+      addSupport(p, 'shelf', 0);
       growNodes(p, 60, DEFAULT_SOLVER);
       for (const t of Object.values(p.tendrils)) {
         if (t.pitcherId) continue;

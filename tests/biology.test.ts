@@ -41,7 +41,7 @@ describe('seeking supports', () => {
     for (const seed of seeds) {
       const p = grow(seed, 45, { habit: 'climbing', vineLength: 40 }, (q) => {
         for (const s of q.scene.supports) removeSupport(q, s.id);
-        addSupport(q, 'stake', 150);
+        addSupport(q, 'shelf', 150);
       });
       const main = p.vines.v0.nodeIds.map((id) => p.nodes[id]);
       if (main.filter((n) => nearestSupport(p.scene, n.pos, 30)).length >= 5) found++;
@@ -126,7 +126,7 @@ describe('flowering', () => {
 describe('tendril grips follow the supports', () => {
   it('lets go when the rail is taken away and takes hold when one arrives', () => {
     const p = createPlant(8, { habit: 'climbing', vineLength: 40 }, DEFAULT_SOLVER);
-    const trellis = addSupport(p, 'trellis', 0);
+    const trellis = addSupport(p, 'shelf', 0);
     growNodes(p, 60, DEFAULT_SOLVER);
     const held = Object.values(p.tendrils).filter((t) => t.grip);
     expect(held.length).toBeGreaterThan(0);

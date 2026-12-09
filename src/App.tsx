@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { GENOME_CONTROLS, HABITS, mutationFor } from './engine/genome';
 import { DAZZLE_MUTATION, applyTheme, dazzleTheme } from './engine/themes';
-import { addSupport, advanceTime, createPlant, growNodes, growPlantTo, isFullGrown, nodeBudget, plantStats, pruneImpact, pruneVine, removeSupport, updateSupport } from './engine/growth';
+import { addSupport, advanceTime, createPlant, growNodes, growPlantTo, isFullGrown, nodeBudget, plantStats, pruneImpact, pruneVine, updateSupport } from './engine/growth';
 import { deserializePlant, loadFromStorage, loadGame, saveGame, saveToStorage, serializePlant } from './engine/persistence';
 import { CARE, canFeed, careStatus, feed, forgetPitchers, isDormant, mist, newCare, stepCare, water } from './engine/care';
 import type { Care } from './engine/care';
@@ -652,10 +652,6 @@ export function App() {
     setTrack(false);
     setLooking(null);
   }, []);
-  const onMoveSupport = useCallback((id: string, x: number) => {
-    updateSupport(plantRef.current, id, { x: Math.round(x) });
-    setVersion((v) => v + 1);
-  }, []);
 
   /* --------------------------------------------------------- pruning */
   // The cut is derived from the selection: a leaf (or its tendril / pitcher) cuts its vine just above that leaf;
@@ -773,7 +769,6 @@ export function App() {
           showGrid={grid}
           autoTrack={track}
           look={look}
-          onMoveSupport={advanced ? onMoveSupport : undefined}
           onFps={setFps}
           inset={inset}
           frame={advanced ? 'all' : 'plant'}
@@ -1105,47 +1100,9 @@ export function App() {
               <Note kind="info">Candidate overlays show the most recent growth event. Debug overlays are drawn at rest pose.</Note>
             </Section>
 
-            <Section title="Supports" hint="future growth">
-              <Row>
-                {(['stake', 'trellis', 'arch'] as const).map((kind) => (
-                  <button
-                    key={kind}
-                    onClick={() => {
-                      const n = plantRef.current.scene.supports.length;
-                      addSupport(plantRef.current, kind, (n % 2 === 0 ? 1 : -1) * (90 + 60 * Math.floor(n / 2)));
-                      touch();
-                    }}
-                  >
-                    Add {kind}
-                  </button>
-                ))}
-              </Row>
+            <Section title="Stand" hint="future growth">
               {plant.scene.supports.map((s) => (
                 <div key={s.id} className="support">
-                  <Row>
-                    <b style={{ flex: 1 }}>
-                      {s.kind} {s.id}
-                    </b>
-                    <button
-                      onClick={() => {
-                        removeSupport(plantRef.current, s.id);
-                        touch();
-                      }}
-                    >
-                      Remove
-                    </button>
-                  </Row>
-                  <Slider
-                    label="Position"
-                    min={-900}
-                    max={900}
-                    step={5}
-                    value={s.x}
-                    onChange={(v) => {
-                      updateSupport(plantRef.current, s.id, { x: v });
-                      touch();
-                    }}
-                  />
                   <Slider
                     label="Height"
                     min={60}
@@ -1157,22 +1114,20 @@ export function App() {
                       touch();
                     }}
                   />
-                  {s.kind !== 'stake' && (
-                    <Slider
-                      label="Width"
-                      min={80}
-                      max={1200}
-                      step={10}
-                      value={s.width}
-                      onChange={(v) => {
-                        updateSupport(plantRef.current, s.id, { width: v });
-                        touch();
-                      }}
-                    />
-                  )}
+                  <Slider
+                    label="Width"
+                    min={Math.ceil((plant.scene.potWidth + 30) / 10) * 10}
+                    max={600}
+                    step={10}
+                    value={s.width}
+                    onChange={(v) => {
+                      updateSupport(plantRef.current, s.id, { width: v });
+                      touch();
+                    }}
+                  />
                 </div>
               ))}
-              <Note kind="future">A growing tip that comes within reach of a support follows it. Stems that already exist never move. Drag a support in the scene to slide it sideways.</Note>
+              <Note kind="future">The pot sits in a wrought-iron stand, and its ironwork above the pot is the plant's support: a growing tip that comes within reach of a bar follows it, and a free tendril winds round one. Stems that already exist never move.</Note>
             </Section>
 
             <Section title="Inspector" open>

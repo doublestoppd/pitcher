@@ -193,7 +193,7 @@ export function getIndex(plant: Plant): SpatialIndex {
   return idx;
 }
 
-/** World bounds of the plant and its pot; `supports` adds stakes, trellises and arches. */
+/** World bounds of the plant and its pot; `supports` adds the stand's ironwork above the pot. */
 export function plantBounds(plant: Plant, supports = true): Bounds {
   const b = emptyBounds();
   const s = plant.scene;

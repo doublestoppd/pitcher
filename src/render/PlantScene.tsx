@@ -71,7 +71,6 @@ interface Props {
   autoTrack?: boolean;
   look?: Look;
   /** Called while the player drags a support sideways. */
-  onMoveSupport?: (id: string, x: number) => void;
   onFps?: (fps: number) => void;
   /** Screen space covered by controls on each side (px): the plant is framed in what is left. */
   inset?: { top: number; right: number; bottom: number; left: number };
@@ -156,7 +155,7 @@ function chainBox(plant: Plant, leaf: Leaf): Box {
 const lodFor = (screenSize: number, simple: number, minimal: number): number => (screenSize < minimal ? 2 : screenSize < simple ? 1 : 0);
 
 export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(props, ref) {
-  const { plant, version, clock, uid, selectedId = null, onSelect, debug = NO_DEBUG, lastSolve = null, animate = false, showGrid = false, interactive = true, autoTrack = false, look = DEFAULT_LOOK, onMoveSupport, onFps, inset, onUserCamera, frame: framing = 'all', pitcherSlop = 0, day = null } = props;
+  const { plant, version, clock, uid, selectedId = null, onSelect, debug = NO_DEBUG, lastSolve = null, animate = false, showGrid = false, interactive = true, autoTrack = false, look = DEFAULT_LOOK, onFps, inset, onUserCamera, frame: framing = 'all', pitcherSlop = 0, day = null } = props;
   const slopRef = useRef(pitcherSlop);
   slopRef.current = pitcherSlop;
   const framingRef = useRef(framing);
@@ -616,7 +615,6 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     let moved = 0;
     let downTarget: Element | null = null;
     let pinch = 0;
-    let dragSupport: string | null = null;
     // (measured from the view, not from the plant's layer, which is larger than the view and moves about)
     const local = (e: { clientX: number; clientY: number }): { x: number; y: number } => {
       const r = boxRef.current!.getBoundingClientRect();
@@ -637,7 +635,6 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       if (pointers.size === 1) {
         moved = 0;
         downTarget = e.target as Element;
-        dragSupport = onMoveSupport ? (downTarget.closest?.('[data-support]')?.getAttribute('data-support') ?? null) : null;
       }
       if (pointers.size === 2) {
         const [a, b] = Array.from(pointers.values());
@@ -649,10 +646,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       if (!prev) return;
       const p = local(e);
       pointers.set(e.pointerId, p);
-      if (pointers.size === 1 && dragSupport && onMoveSupport) {
-        moved += Math.abs(p.x - prev.x);
-        onMoveSupport(dragSupport, (p.x - cam.current.x) / cam.current.k);
-      } else if (pointers.size === 1) {
+      if (pointers.size === 1) {
         cam.current.x += p.x - prev.x;
         cam.current.y += p.y - prev.y;
         moved += Math.abs(p.x - prev.x) + Math.abs(p.y - prev.y);
@@ -668,9 +662,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     };
     const up = (e: PointerEvent): void => {
       const had = pointers.delete(e.pointerId);
-      const dragged = dragSupport !== null;
-      if (pointers.size === 0) dragSupport = null;
-      if (had && pointers.size === 0 && moved < 5 && onSelect && !dragged) {
+      if (had && pointers.size === 0 && moved < 5 && onSelect) {
         let hit = downTarget?.closest?.('[data-oid]') ?? null;
         if (slopRef.current > 0 && hit?.getAttribute('data-kind') !== 'pitcher') {
           let best = slopRef.current;
@@ -702,7 +694,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       svg.removeEventListener('pointercancel', up);
       svg.removeEventListener('wheel', wheel);
     };
-  }, [interactive, onSelect, onMoveSupport]);
+  }, [interactive, onSelect]);
 
   /* ---------------------------------------------------------- animation */
   const lifeOn = look.life && interactive;

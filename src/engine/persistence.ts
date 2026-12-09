@@ -6,6 +6,8 @@ import type { Plant, SolverConfig } from './types';
 import { reviveCare } from './care';
 import type { Care } from './care';
 import { trimHistory } from './growth';
+import { refreshGrips } from './solver';
+import { SHELF_WIDTH } from './supports';
 
 /** Versioned save file. The plant itself is plain JSON. */
 export interface SaveFile {
@@ -29,6 +31,18 @@ export function serializePlant(plant: Plant, solver: SolverConfig): string {
   return JSON.stringify(file);
 }
 
+/**
+ * Stakes, trellis panels and arches are gone: the pot now sits in one wrought-iron stand, which is the support.
+ * A plant saved with any of the old ones gets a stand as tall as the tallest of them. Its stems stay where they
+ * grew; a tendril that held a rail that is no longer there lets go.
+ */
+function toShelf(p: Plant): void {
+  const old = p.scene.supports as Array<{ kind: string; height: number }>;
+  if (old.every((s) => s.kind === 'shelf')) return;
+  p.scene.supports = [{ id: 's0', kind: 'shelf', x: 0, height: Math.max(240, ...old.map((s) => s.height)), width: SHELF_WIDTH }];
+  refreshGrips(p);
+}
+
 /** Version 1 -> 2: vine length limits, vine ids that survive pruning, and supports instead of the single trellis line. */
 function upgradeToV2(p: Plant): void {
   const limits = sizeLimitsFor(p.genome.habit, p.seed);
@@ -48,7 +62,7 @@ function upgradeToV2(p: Plant): void {
   const scene = p.scene as Plant['scene'] & { trellisX?: number | null };
   if (!Array.isArray(scene.supports)) {
     const tall = Math.round(p.genome.vineLength * p.genome.internodeLength * 0.9);
-    scene.supports = typeof scene.trellisX === 'number' ? [{ id: 's0', kind: 'stake', x: scene.trellisX, height: tall, width: 0 }] : [];
+    scene.supports = typeof scene.trellisX === 'number' ? [{ id: 's0', kind: 'shelf', x: 0, height: tall, width: SHELF_WIDTH }] : [];
   }
   delete scene.trellisX;
   p.formatVersion = 2;
@@ -103,6 +117,7 @@ function revive(raw: Partial<SaveFile>): { plant: Plant; solver: SolverConfig } 
   upgradeToV2(p);
   upgradeToV3(p);
   upgradeToV4(p);
+  toShelf(p);
   return { plant: p, solver: { ...DEFAULT_SOLVER, ...file.solver } };
 }
 

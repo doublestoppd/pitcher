@@ -5,7 +5,7 @@ import { add, cubic, cubicTangent, f1, f2, f3, fromAngle, matToSvg, polyPath, ri
 
 import { chainPose, stemRadius, vineSegmentsAt } from '../engine/pose';
 import { rngFor } from '../engine/rng';
-import { nearestSupport, supportRails } from '../engine/supports';
+import { nearestSupport, shelfShape } from '../engine/supports';
 import type { ChainPose } from '../engine/pose';
 import type { Leaf, Pitcher, PitcherAppearance, Plant, Vec, Vine } from '../engine/types';
 import { buildLeafArt, leafColors } from './leafArt';
@@ -184,7 +184,7 @@ export const TendrilView = memo(function TendrilView({ plant, leaf, clockKey, se
   let wrap = '';
   // The supports are drawn behind the whole plant. Where a leaf lies over the rail the coil would wind round
   // nothing, so a short piece of rail is drawn again through the coil (it fades out at both ends).
-  let rail: { x1: number; y1: number; x2: number; y2: number; stake: boolean } | null = null;
+  let rail: { x1: number; y1: number; x2: number; y2: number } | null = null;
   const grip = c.tendril.grip;
   const hit = grip && c.tendrilPts && clock - c.tendril.bornAt > 2.2 ? nearestSupport(plant.scene, grip, 5) : null;
   if (hit && c.tendrilPts) {
@@ -196,7 +196,7 @@ export const TendrilView = memo(function TendrilView({ plant, leaf, clockKey, se
     const tx = hit.tangent.x * up;
     const ty = hit.tangent.y * up;
     const span = 1.2 + turns * 2.5;
-    rail = { x1: hit.point.x - tx * 7, y1: hit.point.y - ty * 7, x2: hit.point.x + tx * (span + 7), y2: hit.point.y + ty * (span + 7), stake: hit.support.kind === 'stake' };
+    rail = { x1: hit.point.x - tx * 7, y1: hit.point.y - ty * 7, x2: hit.point.x + tx * (span + 7), y2: hit.point.y + ty * (span + 7) };
     for (let i = 0; i < turns; i++) {
       const ox = end.x + hit.tangent.x * up * (1.2 + i * 2.5);
       const oy = end.y + hit.tangent.y * up * (1.2 + i * 2.5);
@@ -225,7 +225,7 @@ export const TendrilView = memo(function TendrilView({ plant, leaf, clockKey, se
     <g data-oid={c.tendril.id} data-kind="tendril" opacity={fadeOut(c.leafDecline)}>
       {rail && (
         <>
-          {[['a', '#7d6a48'], ['b', '#b09a6e']].map(([k, colour]) => (
+          {[['a', IRON], ['b', IRON_LIT]].map(([k, colour]) => (
             <linearGradient key={k} id={`${railId}${k}`} gradientUnits="userSpaceOnUse" x1={f1(rail.x1)} y1={f1(rail.y1)} x2={f1(rail.x2)} y2={f1(rail.y2)}>
               <stop offset="0" stopColor={colour} stopOpacity="0" />
               <stop offset="0.3" stopColor={colour} stopOpacity="1" />
@@ -233,8 +233,8 @@ export const TendrilView = memo(function TendrilView({ plant, leaf, clockKey, se
               <stop offset="1" stopColor={colour} stopOpacity="0" />
             </linearGradient>
           ))}
-          <path d={railD} fill="none" stroke={`url(#${railId}a)`} strokeWidth={rail.stake ? 5.4 : 4.4} />
-          <path d={railD} fill="none" stroke={`url(#${railId}b)`} strokeWidth={rail.stake ? 4 : 3} />
+          <path d={railD} fill="none" stroke={`url(#${railId}a)`} strokeWidth={4} />
+          <path d={railD} fill="none" stroke={`url(#${railId}b)`} strokeWidth={1.3} />
         </>
       )}
       {body}
@@ -668,6 +668,89 @@ export const VineView = memo(function VineView({ plant, vine, clock, selected, l
 
 /* -------------------------------------------------------------------- pot */
 
+const IRON = '#24272b';
+const IRON_LIT = '#5b626b';
+
+/** A scroll end: from (x, y) the bar runs on towards `sx` and curls round towards `sy`, tightening as it goes. */
+function volute(x: number, y: number, r0: number, sx: number, sy: number, turns = 1.5): string {
+  let d = '';
+  for (let i = 1; i <= 22; i++) {
+    const t = i / 22;
+    const r = r0 * (1 - 0.78 * t);
+    const a = t * turns * Math.PI * 2;
+    d += `L${f1(x + sx * r * Math.sin(a))} ${f1(y + sy * (r0 - r * Math.cos(a)))}`;
+  }
+  return d;
+}
+
+/**
+ * The wrought-iron stand the pot sits in. Above the soil it is exactly the bars of `supportRails` (uprights,
+ * cross bars, arch): those are what the plant climbs. Below, the uprights run on down to the floor
+ * as legs and carry the tiers: the one the pot stands on and open ones under it. Scrolls, aprons and the finial
+ * are ornament only.
+ */
+const StandView = memo(function StandView({ sup, foot, tier, fromLeft }: { sup: Plant['scene']['supports'][number]; foot: number; tier: number; fromLeft: boolean }) {
+  const { h, w, spring, bars } = shelfShape(sup);
+  const x = sup.x;
+  const l = x - w / 2;
+  const r = x + w / 2;
+  // tiers: the pot's, then open ones about every 150 units down to the floor
+  const drop = Math.max(0, foot - tier);
+  const n = Math.max(0, Math.round(drop / 150) - 1);
+  const tiers = [tier + 4];
+  for (let i = 1; i <= n; i++) tiers.push(tier + 4 + ((drop - 4) * i) / (n + 1));
+  let frame = `M${f1(l)} ${f1(foot)}V${f1(-spring)}A${f1(w / 2)} ${f1(h - spring)} 0 0 1 ${f1(r)} ${f1(-spring)}V${f1(foot)}`;
+  for (const y of bars) frame += `M${f1(l)} ${f1(-y)}H${f1(r)}`;
+  let planks = '';
+  let fine = '';
+  const br = Math.min(34, w * 0.2);
+  for (const y of tiers) {
+    planks += `M${f1(l - 7)} ${f1(y)}H${f1(r + 7)}`;
+    // a scalloped apron under the plank, and a scroll bracket in each corner
+    const k = Math.max(4, Math.round((w - 2 * br - 16) / 18));
+    const step = (w - 2 * br - 16) / k;
+    fine += `M${f1(l + br + 8)} ${f1(y + 3)}`;
+    for (let i = 0; i < k; i++) fine += `q${f1(step / 2)} 9 ${f1(step)} 0`;
+    if (y + br * 1.5 < foot) {
+      for (const sx of [1, -1]) {
+        const cx = sx > 0 ? l : r;
+        fine += `M${f1(cx)} ${f1(y + br * 1.5)}C${f1(cx + sx * 2)} ${f1(y + br * 0.6)} ${f1(cx + sx * br * 0.35)} ${f1(y + 5)} ${f1(cx + sx * br * 0.75)} ${f1(y + 5)}` + volute(cx + sx * br * 0.75, y + 5, br * 0.24, sx, 1);
+      }
+    }
+  }
+  // each leg ends in a small foot turned outwards; a stretcher ties the legs together just above them
+  if (drop > 40) {
+    planks += `M${f1(l)} ${f1(foot - 16)}H${f1(r)}`;
+    for (const sx of [-1, 1]) {
+      const cx = sx < 0 ? l : r;
+      fine += `M${f1(cx)} ${f1(foot - 16)}C${f1(cx + sx * 4)} ${f1(foot - 8)} ${f1(cx + sx * 9)} ${f1(foot - 3)} ${f1(cx + sx * 15)} ${f1(foot - 2)}`;
+    }
+  }
+  // in the arch: a pair of scrolls springing from the top bar, and a spear finial on the crown
+  const rise = h - spring;
+  if (rise > 26) {
+    const sr = Math.min(rise * 0.2, w * 0.09);
+    for (const sx of [-1, 1]) {
+      const ex = x + sx * w * 0.2;
+      const ey = -spring - rise * 0.55;
+      fine += `M${f1(x + sx * 3)} ${f1(-spring - 2)}C${f1(x + sx * w * 0.05)} ${f1(-spring - rise * 0.3)} ${f1(x + sx * w * 0.1)} ${f1(ey)} ${f1(ex)} ${f1(ey)}` + volute(ex, ey, sr, sx, 1);
+    }
+  }
+  const spear = `M${f1(x)} ${f1(-h - 30)}l4.4 11l-4.4 8l-4.4 -8Z`;
+  const lit = fromLeft ? -1 : 1;
+  return (
+    <g data-support={sup.id} fill="none" strokeLinecap="round" strokeLinejoin="round">
+      <path d={fine} stroke={IRON} strokeWidth={2.3} />
+      <path d={frame} stroke={IRON} strokeWidth={4.2} />
+      <path d={planks} stroke={IRON} strokeWidth={5} />
+      <path d={frame} stroke={IRON_LIT} strokeWidth={1.1} transform={`translate(${lit} 0)`} />
+      <path d={planks} stroke={IRON_LIT} strokeWidth={1} transform="translate(0 -1.4)" />
+      <path d={spear} fill={IRON} stroke={IRON} strokeWidth={1} />
+      <circle cx={f1(x)} cy={f1(-h - 12)} r={3.2} fill={IRON} />
+    </g>
+  );
+});
+
 export const PotView = memo(function PotView({ plant, uid, scene, look = DEFAULT_LOOK, mossy = 0 }: { plant: Plant; uid: string; scene: Plant['scene']; look?: Look; mossy?: number }) {
   const s = scene ?? plant.scene;
   const w = s.potWidth;
@@ -676,7 +759,6 @@ export const PotView = memo(function PotView({ plant, uid, scene, look = DEFAULT
   const base = half * 0.74;
   const rimH = 14;
   const body = `M${-half + 4} ${rimH}L${-base} ${h - 5}Q${-base} ${h} ${-base + 6} ${h}L${base - 6} ${h}Q${base} ${h} ${base} ${h - 5}L${half - 4} ${rimH}Z`;
-  const stand = s.groundY > h + 1;
   const fromLeft = lightDir(look).x >= 0;
   const r = rngFor(plant.seed, 'pot');
   // sphagnum topping: a low mound of pale moss with a few live green tips
@@ -735,39 +817,17 @@ export const PotView = memo(function PotView({ plant, uid, scene, look = DEFAULT
           <path d={body} />
         </clipPath>
       </defs>
+      <ellipse cx={0} cy={s.groundY + 2} rx={w * 0.95} ry={10} fill={`url(#${uid}-gs)`} />
       {s.supports.map((sup) => (
-        <g key={sup.id} data-support={sup.id} style={{ cursor: 'ew-resize' }}>
-          {supportRails(sup).map((rail, i) => {
-            // legs reach the surface the pot stands on (the rails themselves start at the soil line)
-            const feet = rail.map((q, j) => ((j === 0 || j === rail.length - 1) && Math.abs(q.y) < 0.5 ? { x: q.x, y: Math.abs(q.x) < half - 6 ? 8 : s.groundY } : q));
-            const d = polyPath(feet, false, f1);
-            return (
-              <g key={i}>
-                <path d={d} fill="none" stroke="#000" strokeOpacity={0} strokeWidth={16} />
-                <path d={d} fill="none" stroke="#7d6a48" strokeWidth={sup.kind === 'stake' ? 5.4 : 4.4} strokeLinecap="round" strokeLinejoin="round" />
-                <path d={d} fill="none" stroke="#b09a6e" strokeWidth={sup.kind === 'stake' ? 4 : 3} strokeLinecap="round" strokeLinejoin="round" />
-                <path d={d} fill="none" stroke="#e2d4ac" strokeWidth={1.1} strokeLinecap="round" strokeLinejoin="round" opacity={0.75} transform={`translate(${fromLeft ? -1 : 1} 0)`} />
-              </g>
-            );
-          })}
-        </g>
+        <StandView key={sup.id} sup={sup} foot={s.groundY} tier={h} fromLeft={fromLeft} />
       ))}
-      <ellipse cx={0} cy={s.groundY + 2} rx={stand ? w * 0.6 : w * 0.82} ry={stand ? 8 : 10} fill={`url(#${uid}-gs)`} />
-      {stand && (
-        <g>
-          <path d={`M${-base * 0.5} ${h}L${-base * 0.62} ${s.groundY}L${base * 0.62} ${s.groundY}L${base * 0.5} ${h}Z`} fill={`url(#${uid}-pot)`} stroke="#5f4030" strokeWidth={0.6} />
-          <path d={`M${-base * 0.5} ${h}L${-base * 0.62} ${s.groundY}L${base * 0.62} ${s.groundY}L${base * 0.5} ${h}Z`} fill="#efe6d2" opacity={0.62} />
-          <rect x={-base * 1.25} y={h - 1} width={base * 2.5} height={7} rx={2} fill="#d6cfbd" stroke="#8d8573" strokeWidth={0.6} />
-          <rect x={-base * 0.9} y={s.groundY - 6} width={base * 1.8} height={7} rx={2} fill="#bfb7a3" stroke="#8d8573" strokeWidth={0.6} />
-        </g>
-      )}
       <path d={body} fill={`url(#${uid}-pot)`} />
       <g clipPath={`url(#${uid}-potc)`}>
         <path d={`M${-half} ${h * 0.56}H${half}M${-half} ${h * 0.6}H${half}`} stroke="#5f4030" strokeOpacity={0.16} strokeWidth={0.8} />
         <path d={body} fill={`url(#${uid}-potv)`} />
       </g>
       <path d={body} fill="none" stroke="#5f4030" strokeWidth={0.8} strokeLinejoin="round" />
-      {!stand && (
+      {(
         <g>
           {/* saucer */}
           <path d={`M${-base - 15} ${h - 7}Q${-base - 13} ${h + 2} ${-base - 5} ${h + 2}L${base + 5} ${h + 2}Q${base + 13} ${h + 2} ${base + 15} ${h - 7}Z`} fill={`url(#${uid}-pot)`} stroke="#5f4030" strokeWidth={0.7} />

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cubic } from '../src/engine/geometry';
-import { addSupport, advanceTime, createPlant, growNodes, growPlantTo } from '../src/engine/growth';
+import { advanceTime, createPlant, growNodes, growPlantTo, updateSupport } from '../src/engine/growth';
 import { vineSegments } from '../src/engine/pose';
 import { getIndex } from '../src/engine/spatial';
 import { DEFAULT_SOLVER } from '../src/engine/types';
@@ -96,11 +96,11 @@ const storedDepth = (p: Plant): Rank => (kind, id) =>
 function plants(): Plant[] {
   const out: Plant[] = [];
   for (let seed = 1; seed <= 14; seed++) out.push(growPlantTo(seed, 70, DEFAULT_SOLVER, seed % 3 === 0 ? { mutation: 0.8 } : undefined));
-  // big plants trained over an arch: stems cross the whole plant
+  // big plants trained over a tall, wide stand: stems cross the whole plant
   const habits: GrowthHabit[] = ['upright', 'arching', 'climbing', 'spreading', 'trailing'];
   habits.forEach((habit, i) => {
     const p = createPlant(100 + i, { habit }, DEFAULT_SOLVER);
-    addSupport(p, 'arch', 60);
+    updateSupport(p, p.scene.supports[0].id, { height: 700, width: 420 });
     growNodes(p, 140, DEFAULT_SOLVER);
     advanceTime(p, 8, DEFAULT_SOLVER, false);
     out.push(p);
@@ -154,7 +154,8 @@ describe('draw order', () => {
     expect(after.stemOverPitcher).toBe(0);
     expect(after.stemOverBlade).toBeLessThan(before.stemOverBlade * 0.02);
     expect(after.cut).toBeLessThan(before.cut * 0.02);
-    expect(after.sprouting).toBeLessThan(before.sprouting * 0.25);
+    // (a quarter before the iron stand replaced the stake and trellis; these plants now leave 38 of 141)
+    expect(after.sprouting).toBeLessThan(before.sprouting * 0.3);
     // the strong decisions are never given up
     expect(given.attachment).toBe(0);
     expect(given.reading).toBe(0);
@@ -185,7 +186,7 @@ describe('draw order', () => {
     const given = { depth: 0, side: 0, tidiness: 0, reading: 0, attachment: 0 };
     habits.forEach((habit, i) => {
       const p = createPlant(100 + i, { habit }, DEFAULT_SOLVER);
-      addSupport(p, 'arch', 60);
+      updateSupport(p, p.scene.supports[0].id, { height: 700, width: 420 });
       growNodes(p, 12, DEFAULT_SOLVER);
       let fresh = drawOrder(p);
       let kept = fresh;

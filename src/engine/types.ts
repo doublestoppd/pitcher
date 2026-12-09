@@ -8,7 +8,7 @@
  */
 
 export const DATA_FORMAT_VERSION = 4;
-export const GROWTH_ALGORITHM_VERSION = '0.11.0';
+export const GROWTH_ALGORITHM_VERSION = '0.12.0';
 
 /**
  * Game time: how many plastochrons pass in one day. A plant forms about 0.75 pitchers per plastochron while
@@ -322,15 +322,17 @@ export interface SceneConfig {
   light?: number;
 }
 
-export type SupportKind = 'stake' | 'trellis' | 'arch';
+/** The one support there is: the wrought-iron stand the pot sits in (see engine/supports). */
+export type SupportKind = 'shelf';
 
 export interface Support {
   id: string;
   kind: SupportKind;
   /** Centre x on the soil line. */
   x: number;
+  /** How far the stand rises above the soil line, to the top of its arch. */
   height: number;
-  /** Span of a trellis or arch (ignored for a stake). */
+  /** Distance between its two uprights. */
   width: number;
 }
 
