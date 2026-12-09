@@ -182,9 +182,7 @@ export const TendrilView = memo(function TendrilView({ plant, leaf, clockKey, se
   if (!c.tendril) return null;
   // a tendril that has reached a support winds round it: a few turns drawn across the rail
   let wrap = '';
-  // The supports are drawn behind the whole plant. Where a leaf lies over the rail the coil would wind round
-  // nothing, so a short piece of rail is drawn again through the coil (it fades out at both ends).
-  let rail: { x1: number; y1: number; x2: number; y2: number } | null = null;
+  // (The stand is drawn behind the whole plant, always: where a leaf lies over the bar the coil is drawn on the leaf.)
   const grip = c.tendril.grip;
   const hit = grip && c.tendrilPts && clock - c.tendril.bornAt > 2.2 ? nearestSupport(plant.scene, grip, 5) : null;
   if (hit && c.tendrilPts) {
@@ -196,7 +194,6 @@ export const TendrilView = memo(function TendrilView({ plant, leaf, clockKey, se
     const tx = hit.tangent.x * up;
     const ty = hit.tangent.y * up;
     const span = 1.2 + turns * 2.5;
-    rail = { x1: hit.point.x - tx * 7, y1: hit.point.y - ty * 7, x2: hit.point.x + tx * (span + 7), y2: hit.point.y + ty * (span + 7) };
     for (let i = 0; i < turns; i++) {
       const ox = end.x + hit.tangent.x * up * (1.2 + i * 2.5);
       const oy = end.y + hit.tangent.y * up * (1.2 + i * 2.5);
@@ -219,24 +216,8 @@ export const TendrilView = memo(function TendrilView({ plant, leaf, clockKey, se
     />
   );
   if (!wrap) return body;
-  const railId = `rl-${c.tendril.id.replace(/\./g, '_')}`;
-  const railD = rail ? `M${f1(rail.x1)} ${f1(rail.y1)}L${f1(rail.x2)} ${f1(rail.y2)}` : '';
   return (
     <g data-oid={c.tendril.id} data-kind="tendril" opacity={fadeOut(c.leafDecline)}>
-      {rail && (
-        <>
-          {[['a', IRON], ['b', IRON_LIT]].map(([k, colour]) => (
-            <linearGradient key={k} id={`${railId}${k}`} gradientUnits="userSpaceOnUse" x1={f1(rail.x1)} y1={f1(rail.y1)} x2={f1(rail.x2)} y2={f1(rail.y2)}>
-              <stop offset="0" stopColor={colour} stopOpacity="0" />
-              <stop offset="0.3" stopColor={colour} stopOpacity="1" />
-              <stop offset="0.7" stopColor={colour} stopOpacity="1" />
-              <stop offset="1" stopColor={colour} stopOpacity="0" />
-            </linearGradient>
-          ))}
-          <path d={railD} fill="none" stroke={`url(#${railId}a)`} strokeWidth={4} />
-          <path d={railD} fill="none" stroke={`url(#${railId}b)`} strokeWidth={1.3} />
-        </>
-      )}
       {body}
       <path d={wrap} fill="none" stroke={darken(col, 0.3)} strokeWidth={2} strokeLinecap="round" />
       <path d={wrap} fill="none" stroke={col} strokeWidth={1.4} strokeLinecap="round" />

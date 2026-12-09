@@ -56,6 +56,8 @@ const FAR_MAX_SCALE = 2.2;
 const ROOM_SCALE = Math.pow(1.3, 4);
 /** How far out the camera may go, as a share of the zoom that frames the whole plant. */
 const ZOOM_OUT = 0.9;
+/** The nearest the camera goes, in screen pixels per world unit: a pitcher about fills a phone screen. Nearer there is only the inside of one leaf to see. */
+const ZOOM_IN = 6;
 
 interface Props {
   plant: Plant;
@@ -281,7 +283,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     const least = Math.max(h / (r.y1 - y0), walled ? 0 : w / (r.x1 - r.x0));
     const fitAll = fitTarget(true);
     minZoom.current = Math.max(least, fitAll.k * ZOOM_OUT);
-    const k = Math.max(c.k, minZoom.current);
+    const k = Math.min(Math.max(ZOOM_IN, minZoom.current), Math.max(c.k, minZoom.current));
     if (k !== c.k) {
       // zoom about the middle of the view
       c.x = w / 2 - ((w / 2 - c.x) * k) / c.k;
@@ -638,7 +640,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     };
     const zoomAt = (p: { x: number; y: number }, factor: number): void => {
       const c = cam.current;
-      const k = Math.min(40, Math.max(0.05, minZoom.current, c.k * factor));
+      const k = Math.min(Math.max(ZOOM_IN, minZoom.current), Math.max(0.05, minZoom.current, c.k * factor));
       const f = k / c.k;
       cam.current = { k, x: p.x - (p.x - c.x) * f, y: p.y - (p.y - c.y) * f };
       applyCamera();
@@ -727,7 +729,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       }
       // (something else may have taken the camera and stopped the easing: then this notch starts it afresh)
       const going = wheelTo > 0 && performance.now() - wheelT < 250;
-      wheelTo = Math.min(40, Math.max(0.05, minZoom.current, (going ? wheelTo : cam.current.k) * factor));
+      wheelTo = Math.min(Math.max(ZOOM_IN, minZoom.current), Math.max(0.05, minZoom.current, (going ? wheelTo : cam.current.k) * factor));
       wheelAt = local(e);
       if (!going) {
         cancelAnimationFrame(glide.current);
