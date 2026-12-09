@@ -40,7 +40,7 @@ export interface SceneHandle {
   /** The whole plant as a standalone SVG; `x`, `y` are the world coordinates of its top left corner. */
   exportSvg(): { svg: string; width: number; height: number; x: number; y: number };
   /** For checks: sway passes written so far, the organs those wrote, and the frame-rate governor's level (0 = sway may be written on every frame). */
-  stats(): { swayWrites: number; swayParts: number; swayLooks: number; governor: number };
+  stats(): { swayWrites: number; swayParts: number; swayLooks: number; governor: number; room: number };
 }
 
 /**
@@ -50,6 +50,8 @@ export interface SceneHandle {
 const WALL_BACK = 130;
 /** The back wall's layer is never painted larger than this many times its artwork (1600 by 1000); closer in, it is stretched. */
 const FAR_MAX_SCALE = 2.2;
+/** The room's size, as a scale of its artwork (1600 by 1000): of the plants tried, none full grown needed more on a phone or a desk screen. */
+const ROOM_SCALE = Math.pow(1.3, 5);
 
 interface Props {
   plant: Plant;
@@ -434,7 +436,10 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     const left = -t.x / t.k;
     const right = (t.w - t.x) / t.k;
     const top = -t.y / t.k;
-    const need = Math.max(0.5, (Math.max(-left, right) / (ROOM_W / 2)) * 1.04, ((floorRef.current - WALL_BACK - top) / ROOM_FLOOR) * 1.04);
+    // The room is one size: large enough for a full-grown plant from the start, so that it does not swell as the
+    // plant grows (a seedling stands in a large room, and the camera is simply nearer to it). Only a plant that
+    // outgrows even that gets a larger one.
+    const need = Math.max(ROOM_SCALE, (Math.max(-left, right) / (ROOM_W / 2)) * 1.04, ((floorRef.current - WALL_BACK - top) / ROOM_FLOOR) * 1.04);
     const held = roomOf.current.plant === plantRef.current ? roomOf.current.scale : 0;
     const scale = need <= held ? held : Math.pow(1.3, Math.ceil(Math.log(need) / Math.log(1.3) - 1e-9));
     const floor = floorRef.current - WALL_BACK;
@@ -527,7 +532,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       glide.current = requestAnimationFrame(step);
       return true;
     },
-    stats: () => ({ swayWrites: swayWrites.current, swayParts: swayParts.current, swayLooks: swayLooks.current, governor: governor.current }),
+    stats: () => ({ swayWrites: swayWrites.current, swayParts: swayParts.current, swayLooks: swayLooks.current, governor: governor.current, room: roomRef.current.scale }),
     exportSvg() {
       // the export needs every organ at full detail, not just what the camera currently shows
       flushSync(() => setView({ ...viewRef.current, all: true }));
