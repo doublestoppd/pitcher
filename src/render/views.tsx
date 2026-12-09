@@ -67,6 +67,11 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
   // the sheath is stem-coloured where it wraps the node and runs into the midrib colour
   const claspFill = mix(depthTint(plant.genome.stemColor, leaf.depth, look.haze), colors.midrib, 0.72);
   const claspId = `${shadeId ?? 'ls'}-c-${leaf.id}`;
+  // The stem's own colour at this node (as VineView mixes it, without its light and shade): the sheath starts
+  // in it, mostly opaque, so over the stem it merges and over a neighbouring leaf it still reads as stem.
+  const stemGreen = depthTint(plant.genome.stemColor, vine?.depth ?? leaf.depth, look.haze);
+  const stemWood = depthTint(mix(plant.genome.stemColor, '#6d5a41', 0.72), vine?.depth ?? leaf.depth, look.haze);
+  const stemAt = mix(stemGreen, stemWood, node ? smoothstep(7, 42, clock - node.bornAt) * 0.76 : 0);
   const ld = lightDir(look);
   const reach = (4.1 + 2.2 * leaf.depth) * Math.min(1.6, 0.4 + look.shadow * 0.6);
   const off = rotate({ x: ld.x * reach, y: ld.y * reach }, -c.leafRot);
@@ -132,8 +137,8 @@ export const LeafView = memo(function LeafView({ plant, leaf, clockKey, selected
         <>
           {/* the sheath grows out of the stem: see `claspFade` */}
           <linearGradient id={claspId} gradientUnits="userSpaceOnUse" x1={f1(art.claspFade[0])} y1={f1(art.claspFade[1])} x2={f1(art.claspFade[2])} y2={f1(art.claspFade[3])}>
-            <stop offset="0" stopColor={claspFill} stopOpacity="0" />
-            <stop offset="0.5" stopColor={claspFill} stopOpacity="0.5" />
+            <stop offset="0" stopColor={stemAt} stopOpacity="0.6" />
+            <stop offset="0.5" stopColor={mix(stemAt, claspFill, 0.5)} stopOpacity="0.92" />
             <stop offset="1" stopColor={claspFill} stopOpacity="1" />
           </linearGradient>
           <path d={art.clasp} fill={`url(#${claspId})`} />

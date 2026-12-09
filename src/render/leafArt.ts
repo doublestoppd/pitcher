@@ -15,8 +15,8 @@ export interface LeafArt {
   /** Flared base that clasps the stem ('' when no stem radius is given). */
   clasp: string;
   /**
-   * Where the clasp comes out of the stem, as a line across which it fades in
-   * (x1 y1 x2 y2, in the leaf's own space): clear at the first point, solid at the second.
+   * Where the clasp comes out of the stem, as a line along which its colour changes
+   * (x1 y1 x2 y2, in the leaf's own space): the stem's colour at the first point, its own at the second.
    */
   claspFade: [number, number, number, number] | null;
   veins: string;
@@ -104,7 +104,8 @@ export function buildLeafArt(geom: LeafLocalGeom, leaf: Leaf, colors: LeafArt['c
   if (stemR > 0 && n > 4) {
     const total = Math.hypot(geom.mid[n - 1].x - geom.mid[0].x, geom.mid[n - 1].y - geom.mid[0].y) || 1;
     const R = Math.min(stemR * 1.06, total * 0.2);
-    const reach = Math.min(0.34, Math.max(0.1, (R * 6.5) / total));
+    // short: a flare where the leaf leaves the stem, not a second stem lying along the midrib
+    const reach = Math.min(0.2, Math.max(0.07, (R * 3.4) / total));
     const up: Vec[] = [];
     const down: Vec[] = [];
     // a shallow rounded back, reaching only a little past the stem's middle (the simplified drawing,
@@ -133,8 +134,8 @@ export function buildLeafArt(geom: LeafLocalGeom, leaf: Leaf, colors: LeafArt['c
     const cx = geom.mid[0].x;
     const cy = geom.mid[0].y;
 // The sheath is not given an end of its own. Drawn as a capped shape with a crease it read as
-    // the open end of a tube turned to the viewer; instead it fades in from the stem's own surface,
-    // clear over the middle of the stem and solid by the time it has left the stem's outline.
+    // the open end of a tube turned to the viewer; instead it runs from the stem's own colour into
+    // the midrib's, stem-coloured over the middle of the stem and its own colour by the stem's outline.
     claspFade = [cx + bx * R * 0.3, cy + by * R * 0.3, cx - bx * R * 1.25, cy - by * R * 1.25];
   }
 
