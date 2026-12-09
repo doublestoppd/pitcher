@@ -7,7 +7,7 @@ import { rngFor } from './rng';
 import { HABIT_TRAITS, refreshGrips, solveExtension } from './solver';
 import type { SolveDebug } from './solver';
 import { getIndex, invalidateIndex, stemCircles } from './spatial';
-import { DATA_FORMAT_VERSION, GROWTH_ALGORITHM_VERSION } from './types';
+import { DATA_FORMAT_VERSION, GROWTH_ALGORITHM_VERSION, PEDESTAL_HEIGHT } from './types';
 import type { Genome, GrowthEvent, Plant, PlantStage, SolverConfig, Support, SupportKind, Vine } from './types';
 
 /**
@@ -26,10 +26,14 @@ function sceneFor(genome: Genome): Plant['scene'] {
   return {
     potWidth: 118,
     potHeight,
-    // trailing plants are displayed on a tall stand so vines have room to hang
-    groundY: genome.habit === 'trailing' ? potHeight + 560 : potHeight,
-    // climbers start with a stake about three quarters as tall as the main vine will get
-    supports: genome.habit === 'climbing' ? [{ id: 's0', kind: 'stake', x: 0, height: Math.round(genome.vineLength * genome.internodeLength * HABIT_TRAITS.climbing.internode * 0.72), width: 0 }] : [],
+    // every pot stands on a pedestal; trailing plants on a tall one so vines have room to hang
+    groundY: genome.habit === 'trailing' ? potHeight + 560 : potHeight + PEDESTAL_HEIGHT,
+    // every pot comes with a small trellis of about its own size; climbers also start with a stake
+    // about three quarters as tall as the main vine will get
+    supports: [
+      { id: 's0', kind: 'trellis', x: 0, height: 120, width: 96 },
+      ...(genome.habit === 'climbing' ? [{ id: 's1', kind: 'stake' as const, x: 0, height: Math.round(genome.vineLength * genome.internodeLength * HABIT_TRAITS.climbing.internode * 0.72), width: 0 }] : []),
+    ],
   };
 }
 

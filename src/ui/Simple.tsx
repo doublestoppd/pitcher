@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { PLASTOCHRONS_PER_DAY } from '../engine/types';
 
 /**
  * The everyday controls: what someone sees when they first open the lab.
@@ -33,11 +34,15 @@ export function Icon({ name, size = 22 }: { name: IconName; size?: number }) {
   );
 }
 
+/** 1× passes one game day in this many seconds. */
+export const SECONDS_PER_DAY = 15;
+const DAY_RATE = PLASTOCHRONS_PER_DAY / SECONDS_PER_DAY;
+
 /** The speeds the everyday speed button steps through, in plastochrons per second. */
 export const SPEEDS: Array<{ value: number; label: string }> = [
-  { value: 1, label: '1×' },
-  { value: 2, label: '2×' },
-  { value: 4, label: '4×' },
+  { value: DAY_RATE, label: '1×' },
+  { value: DAY_RATE * 4, label: '4×' },
+  { value: DAY_RATE * 16, label: '16×' },
 ];
 
 export const speedLabel = (speed: number): string => SPEEDS.find((s) => Math.abs(s.value - speed) < 0.01)?.label ?? `${(speed / SPEEDS[0].value).toFixed(1)}×`;

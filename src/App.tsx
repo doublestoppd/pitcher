@@ -736,7 +736,7 @@ export function App() {
                   {auto ? 'Stop automatic growth' : 'Start automatic growth'}
                 </button>
               </Row>
-              <Slider label="Growth speed" min={0.1} max={12} step={0.1} value={speed} onChange={setSpeed} format={(v) => `${v.toFixed(1)}×`} />
+              <Slider label="Growth speed (plastochrons a second)" min={0.05} max={12} step={0.05} value={speed} onChange={setSpeed} format={(v) => v.toFixed(2)} />
               <Toggle
                 label="Ageing (leaves and pitchers die and are replaced)"
                 checked={plant.ageing}

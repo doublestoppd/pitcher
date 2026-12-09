@@ -8,7 +8,16 @@
  */
 
 export const DATA_FORMAT_VERSION = 4;
-export const GROWTH_ALGORITHM_VERSION = '0.9.0';
+export const GROWTH_ALGORITHM_VERSION = '0.10.0';
+
+/**
+ * Game time: how many plastochrons pass in one day. A plant forms about 0.75 pitchers per plastochron while
+ * young and about 0.4 once mature (measured over eight seeds to clock 240), so 1.5 gives roughly one pitcher a day.
+ */
+export const PLASTOCHRONS_PER_DAY = 1.5;
+
+/** Height of the pedestal a pot stands on by default (world units below the pot's base). */
+export const PEDESTAL_HEIGHT = 150;
 
 export interface Vec {
   x: number;

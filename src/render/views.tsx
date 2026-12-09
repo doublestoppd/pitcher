@@ -742,7 +742,7 @@ export const PotView = memo(function PotView({ plant, uid, scene, look = DEFAULT
         <g key={sup.id} data-support={sup.id} style={{ cursor: 'ew-resize' }}>
           {supportRails(sup).map((rail, i) => {
             // legs reach the surface the pot stands on (the rails themselves start at the soil line)
-            const feet = rail.map((q, j) => ((j === 0 || j === rail.length - 1) && Math.abs(q.y) < 0.5 ? { x: q.x, y: s.groundY } : q));
+            const feet = rail.map((q, j) => ((j === 0 || j === rail.length - 1) && Math.abs(q.y) < 0.5 ? { x: q.x, y: Math.abs(q.x) < half - 6 ? 8 : s.groundY } : q));
             const d = polyPath(feet, false, f1);
             return (
               <g key={i}>
