@@ -62,10 +62,11 @@ button { touch-action: manipulation; user-select: none; -webkit-user-select: non
 .dock .dock-grow { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 60px; border-radius: 16px; background: var(--accent); color: #fff; font-size: 19px; font-weight: 600; box-shadow: 0 2px 8px rgba(60, 90, 40, 0.35); }
 .dock .dock-grow:active { background: var(--accent-dark); }
 .dock .dock-grow.on { background: #3f4f35; }
-.dock-more { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.dock .dock-more button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; border-radius: 12px; color: #4b473b; font-size: 14px; }
+.dock-more { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.dock .dock-more button { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 0 2px; min-height: 40px; border-radius: 12px; color: #4b473b; font-size: 14px; }
 .dock .dock-more button:active { background: rgba(255, 255, 255, 0.7); }
 .dock .dock-more button.on { color: var(--accent-dark); font-weight: 600; background: rgba(93, 122, 74, 0.14); }
+.dock .dock-more button.dock-dazzle.on { color: #fff; background: linear-gradient(100deg, #e2457e, #f2a13c 34%, #4f9a4a 62%, #2f5f9e); text-shadow: 0 1px 1px rgba(0, 0, 0, 0.25); }
 
 .intro { position: absolute; inset: 0; z-index: 5; display: flex; align-items: flex-end; justify-content: center; padding: 14px 12px calc(14px + var(--safe-b)); background: linear-gradient(to top, rgba(40, 36, 26, 0.5), rgba(40, 36, 26, 0) 70%); }
 .intro-card { width: min(420px, 100%); padding: 20px 18px 14px; border-radius: 24px; background: #f6f2e6; box-shadow: 0 8px 40px rgba(0, 0, 0, 0.3); display: flex; flex-direction: column; gap: 12px; text-align: center; }

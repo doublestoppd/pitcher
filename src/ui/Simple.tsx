@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
  * "Advanced".
  */
 
-type IconName = 'play' | 'pause' | 'sprout' | 'replay' | 'camera' | 'sound' | 'mute' | 'sliders' | 'target' | 'close' | 'zoom' | 'back' | 'stop';
+type IconName = 'play' | 'pause' | 'sprout' | 'replay' | 'camera' | 'sound' | 'mute' | 'sliders' | 'target' | 'close' | 'zoom' | 'back' | 'stop' | 'sparkle';
 
 const PATHS: Record<IconName, ReactNode> = {
   play: <path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none" />,
@@ -21,6 +21,7 @@ const PATHS: Record<IconName, ReactNode> = {
   target: <path d="M12 3v4M12 17v4M3 12h4M17 12h4M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z" />,
   close: <path d="M6 6l12 12M18 6L6 18" />,
   zoom: <path d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.2 15.2L20 20M10.5 8v5M8 10.5h5" />,
+  sparkle: <path d="M10 4.5l1.6 4.4 4.4 1.6-4.4 1.6L10 16.5l-1.6-4.4L4 10.5l4.4-1.6zM17.5 14l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9zM17.5 3.5l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z" />,
   back: <path d="M14.5 5.5L8 12l6.5 6.5" />,
 };
 
@@ -34,9 +35,9 @@ export function Icon({ name, size = 22 }: { name: IconName; size?: number }) {
 
 /** The speeds the everyday speed button steps through, in plastochrons per second. */
 export const SPEEDS: Array<{ value: number; label: string }> = [
-  { value: 1.5, label: '1×' },
-  { value: 3, label: '2×' },
-  { value: 6, label: '4×' },
+  { value: 1, label: '1×' },
+  { value: 2, label: '2×' },
+  { value: 4, label: '4×' },
 ];
 
 export const speedLabel = (speed: number): string => SPEEDS.find((s) => Math.abs(s.value - speed) < 0.01)?.label ?? `${(speed / SPEEDS[0].value).toFixed(1)}×`;
@@ -46,15 +47,17 @@ interface DockProps {
   replaying: boolean;
   speed: number;
   sound: boolean;
+  dazzle: boolean;
   onGrow: () => void;
   onSpeed: () => void;
   onNew: () => void;
   onReplay: () => void;
   onPhoto: () => void;
   onSound: () => void;
+  onDazzle: () => void;
 }
 
-export function Dock({ growing, replaying, speed, sound, onGrow, onSpeed, onNew, onReplay, onPhoto, onSound }: DockProps) {
+export function Dock({ growing, replaying, speed, sound, dazzle, onGrow, onSpeed, onNew, onReplay, onPhoto, onSound, onDazzle }: DockProps) {
   return (
     <div className="dock" role="toolbar" aria-label="Plant controls">
       <div className="dock-main">
@@ -83,6 +86,10 @@ export function Dock({ growing, replaying, speed, sound, onGrow, onSpeed, onNew,
         <button className={sound ? 'on' : ''} onClick={onSound} aria-pressed={sound}>
           <Icon name={sound ? 'sound' : 'mute'} size={18} />
           Sound
+        </button>
+        <button className={`dock-dazzle${dazzle ? ' on' : ''}`} onClick={onDazzle} aria-pressed={dazzle}>
+          <Icon name="sparkle" size={18} />
+          Dazzle
         </button>
       </div>
     </div>

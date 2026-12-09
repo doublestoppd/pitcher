@@ -1,3 +1,4 @@
+import { rngFor } from './rng';
 import type { Pitcher, PitcherAppearance } from './types';
 
 /** Preset pitcher themes. They only recolour; geometry and shading are untouched. */
@@ -39,4 +40,35 @@ export function applyTheme(p: Pitcher, theme: string): void {
     p.appearance = { ...PITCHER_THEMES[theme] };
     p.theme = theme;
   }
+}
+
+/** The mutation value "dazzle" grows a plant at: nearly every new pitcher departs from the plant's type. */
+export const DAZZLE_MUTATION = 0.85;
+
+/** Pale and near-black themes. Lovely one at a time; a plant dressed mostly in them looks washed out. */
+const QUIET = new Set(['Albino', 'Ghost', 'Frost', 'Obsidian', 'Midnight']);
+
+/** The five themes a plant's pitchers are mostly dressed in by "dazzle": drawn from its seed, at most one of them quiet. */
+export function dazzlePalette(seed: number): string[] {
+  const names = Object.keys(PITCHER_THEMES);
+  const r = rngFor(seed, 'dazzle-palette');
+  const palette: string[] = [];
+  while (palette.length < 5) {
+    const name = names[Math.floor(r.next() * names.length)];
+    if (palette.includes(name) || (QUIET.has(name) && palette.some((n) => QUIET.has(n)))) continue;
+    palette.push(name);
+  }
+  return palette;
+}
+
+/**
+ * The theme "dazzle" dresses a pitcher in. Each plant has five themes of its own
+ * (`dazzlePalette`), so no two plants are dressed alike, and one pitcher in four
+ * ignores them and takes any theme at all. A pure function of the plant's seed
+ * and the pitcher's id: the same pitcher always gets the same theme.
+ */
+export function dazzleTheme(seed: number, pitcherId: string): string {
+  const r = rngFor(seed, 'dazzle', pitcherId);
+  const from = r.next() < 0.25 ? Object.keys(PITCHER_THEMES) : dazzlePalette(seed);
+  return from[Math.floor(r.next() * from.length)];
 }

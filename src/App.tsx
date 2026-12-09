@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { GENOME_CONTROLS, HABITS } from './engine/genome';
+import { GENOME_CONTROLS, HABITS, mutationFor } from './engine/genome';
+import { DAZZLE_MUTATION, applyTheme, dazzleTheme } from './engine/themes';
 import { addSupport, advanceTime, createPlant, growNodes, growPlantTo, isFullGrown, nodeBudget, plantStats, pruneImpact, pruneVine, removeSupport, updateSupport } from './engine/growth';
 import { deserializePlant, loadFromStorage, saveToStorage, serializePlant } from './engine/persistence';
 import { chainPose } from './engine/pose';
@@ -39,6 +40,15 @@ const DEBUG_LABELS: Array<[keyof DebugFlags, string]> = [
 /** How much of a plant a first-time visitor is shown before they press Grow. */
 const STARTER_NODES = 9;
 const INTRO_KEY = 'nepenthes.intro.v1';
+const DAZZLE_KEY = 'nepenthes.dazzle.v1';
+const stored = (key: string): boolean => {
+  try {
+    return !!localStorage.getItem(key);
+  } catch {
+    return false;
+  }
+};
+const sameLook = (a: object, b: object): boolean => JSON.stringify(a) === JSON.stringify(b);
 const STAGE_LABEL: Record<Plant['stage'], string> = {
   seedling: 'Seedling',
   rosette: 'Young rosette',
@@ -77,14 +87,16 @@ export function App() {
   const [solver, setSolver] = useState<SolverConfig>(DEFAULT_SOLVER);
   const solverRef = useRef(solver);
   solverRef.current = solver;
-  const [plant, setPlant] = useState<Plant>(() => growPlantTo(randomSeed(), STARTER_NODES, DEFAULT_SOLVER, undefined, 0));
+  /** Dazzle: pitchers are dressed in the colour themes and new ones mutate freely. */
+  const [dazzle, setDazzle] = useState(() => stored(DAZZLE_KEY));
+  const [plant, setPlant] = useState<Plant>(() => growPlantTo(randomSeed(), STARTER_NODES, DEFAULT_SOLVER, dazzle ? { mutation: DAZZLE_MUTATION } : undefined, 0));
   const plantRef = useRef(plant);
   plantRef.current = plant;
   const [version, setVersion] = useState(0);
   const [clock, setClock] = useState(plant.clock);
   const [seedText, setSeedText] = useState(String(plant.seed));
   const [auto, setAuto] = useState(false);
-  const [speed, setSpeed] = useState(1.5);
+  const [speed, setSpeed] = useState(SPEEDS[0].value);
   const [batch, setBatch] = useState(10);
   const [debug, setDebug] = useState<DebugFlags>(NO_DEBUG);
   const [animate, setAnimate] = useState(true);
@@ -170,6 +182,56 @@ export function App() {
   const flash = (text: string): void => {
     setMessage(text);
     window.setTimeout(() => setMessage((m) => (m === text ? '' : m)), 3500);
+  };
+
+  /**
+   * What dazzle has done to each plant, so that switching it off undoes exactly that
+   * and nothing else: the theme it gave each pitcher, and the mutation value it replaced.
+   * A pitcher the player has themed or recoloured themselves is never touched, either way.
+   */
+  const dazzled = useRef(new WeakMap<Plant, { themes: Map<string, string>; mutation: number }>());
+  useLayoutEffect(() => {
+    const p = plantRef.current;
+    let rec = dazzled.current.get(p);
+    let changed = false;
+    if (dazzle) {
+      if (!rec) {
+        // a plant born in dazzle already carries the raised value; what it replaced is the seed's own
+        rec = { themes: new Map(), mutation: p.genome.mutation >= DAZZLE_MUTATION ? mutationFor(p.seed) : p.genome.mutation };
+        dazzled.current.set(p, rec);
+        if (p.genome.mutation < DAZZLE_MUTATION) {
+          p.genome = { ...p.genome, mutation: DAZZLE_MUTATION };
+          changed = true;
+        }
+      }
+      for (const pit of Object.values(p.pitchers)) {
+        if (rec.themes.has(pit.id) || pit.theme !== null || !sameLook(pit.appearance, pit.natural)) continue;
+        const theme = dazzleTheme(p.seed, pit.id);
+        applyTheme(pit, theme);
+        rec.themes.set(pit.id, theme);
+        changed = true;
+      }
+    } else if (rec) {
+      for (const [id, theme] of rec.themes) {
+        const pit = p.pitchers[id];
+        if (pit && pit.theme === theme) applyTheme(pit, 'Natural');
+      }
+      if (p.genome.mutation === DAZZLE_MUTATION) p.genome = { ...p.genome, mutation: rec.mutation };
+      dazzled.current.delete(p);
+      changed = true;
+    }
+    if (changed) touch();
+  }, [dazzle, plant, version, touch]);
+  const toggleDazzle = (): void => {
+    const on = !dazzle;
+    setDazzle(on);
+    try {
+      if (on) localStorage.setItem(DAZZLE_KEY, '1');
+      else localStorage.removeItem(DAZZLE_KEY);
+    } catch {
+      /* private browsing: the choice just lasts for this visit */
+    }
+    flash(on ? 'Dazzle on: wild colours now, wilder shapes as it grows.' : 'Dazzle off: back to natural colours.');
   };
 
   // phones paint the plant with the lighter detail setting unless the player has chosen otherwise
@@ -266,7 +328,8 @@ export function App() {
   };
   const freshPlant = (): void => {
     const old = plantRef.current;
-    const p = growPlantTo(randomSeed(), STARTER_NODES, solverRef.current, mutLock === null ? undefined : { mutation: mutLock }, 0);
+    const mutation = dazzle ? Math.max(DAZZLE_MUTATION, mutLock ?? 0) : mutLock;
+    const p = growPlantTo(randomSeed(), STARTER_NODES, solverRef.current, mutation === null ? undefined : { mutation }, 0);
     replacePlant(p);
     setTrack(true);
     setUndo(old);
@@ -536,6 +599,8 @@ export function App() {
                 onReplay={toggleReplay}
                 onPhoto={() => void exportPng()}
                 onSound={() => setLook((l) => ({ ...l, sound: !l.sound }))}
+                dazzle={dazzle}
+                onDazzle={toggleDazzle}
               />
             </div>
           </div>
@@ -677,6 +742,7 @@ export function App() {
                 }}
               />
               <Toggle label="Camera follows growth" checked={track} onChange={setTrack} />
+              <Toggle label="Dazzle (colour themes on every pitcher, mutation at 0.85)" checked={dazzle} onChange={toggleDazzle} />
               <Note kind="info">Time is measured in plastochrons (one node per unit). Speed is plastochrons per second.</Note>
             </Section>
 

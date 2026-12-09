@@ -2,7 +2,7 @@
 
 A standalone laboratory for the procedural plant engine behind a virtual-pet game about raising tropical pitcher plants (*Nepenthes*). This is **not the game** — it exists to develop, visualise and stress-test the growth and rendering algorithms.
 
-<img src="docs/phone-first-open.png" width="200" alt="First open on a phone"> <img src="docs/phone-grown.png" width="200" alt="A grown plant on a phone"> <img src="docs/phone-closer.png" width="200" alt="A pitcher up close"> <img src="docs/phone-advanced.png" width="200" alt="The Advanced sheet on a phone">
+<img src="docs/phone-first-open.png" width="200" alt="First open on a phone"> <img src="docs/phone-grown.png" width="200" alt="A grown plant on a phone"> <img src="docs/phone-closer.png" width="200" alt="A pitcher up close"> <img src="docs/phone-dazzle.png" width="200" alt="A plant grown with Dazzle on"> <img src="docs/phone-advanced.png" width="200" alt="The Advanced sheet on a phone">
 
 ![The lab with the Advanced panel open on a desktop](docs/lab.png)
 ![Gallery](docs/gallery.png)
@@ -26,8 +26,9 @@ npm run build:standalone   # rebuilds nepenthes-lab.html, a single self-containe
 
 The page is laid out for a phone first. It opens on a young plant with one card: **Watch it grow**. After that the whole screen is the plant, with a dock of six buttons at the bottom:
 
-- **Grow / Pause** runs the plant on, **Speed** steps through 1×, 2× and 4×, **New plant** starts another seed (with a few seconds to undo it).
+- **Grow / Pause** runs the plant on, **Speed** steps through 1×, 2× and 4× (1, 2 and 4 plastochrons a second), **New plant** starts another seed (with a few seconds to undo it).
 - **Replay** plays the plant's life back from the seedling, **Photo** saves a picture (the phone's share sheet where there is one, a download otherwise), **Sound** turns the ambient sound on.
+- **Dazzle** dresses every pitcher in one of the 24 colour themes and raises the plant's mutation to 0.85, so pitchers formed from then on also vary widely in shape, pattern and ornament. Each plant draws five themes of its own from its seed (at most one of the pale or near-black ones) and one pitcher in four takes any theme, so plants differ from each other. Switching it off returns those pitchers to their natural colours and restores the mutation value; a pitcher themed or recoloured by hand in the inspector is left alone both ways. The choice is remembered in the browser. What it does not do: it does not recolour leaves or stems, shapes that grew while it was on stay as they grew, and themes it applied are saved with a plant as ordinary themes, so a saved dazzled plant loaded later is not reverted by the switch.
 - Drag to look around, pinch or scroll to zoom. The camera keeps the whole plant in view while it grows until you move it yourself; **Whole plant** hands it back.
 - Tap a pitcher (near is enough when it is small) for its name and **Look closer**.
 
