@@ -7,6 +7,8 @@ import { pitcherCollisionWorld } from '../engine/pitcherShape';
 import { NO_SWAY, chainPose, leafDecline, pitcherDecline } from '../engine/pose';
 import type { ChainPose, Sway } from '../engine/pose';
 import type { Mat } from '../engine/geometry';
+import { Stage } from './stage';
+import type { StageStats } from './stage';
 import type { SolveDebug } from '../engine/solver';
 import { getIndex, plantBounds } from '../engine/spatial';
 import { LEAF_DURATION, PITCHER_DURATION, STEM_DURATION } from '../engine/types';
@@ -40,7 +42,7 @@ export interface SceneHandle {
   /** The whole plant as a standalone SVG; `x`, `y` are the world coordinates of its top left corner. */
   exportSvg(): { svg: string; width: number; height: number; x: number; y: number };
   /** For checks: sway passes written so far, the organs those wrote, and the frame-rate governor's level (0 = sway may be written on every frame). */
-  stats(): { swayWrites: number; swayParts: number; swayLooks: number; governor: number };
+  stats(): { swayWrites: number; swayParts: number; swayLooks: number; governor: number; stage: StageStats | null };
 }
 
 /**
@@ -286,6 +288,16 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   };
   /** The camera the plant's layer was last painted for, and the view's size then. */
   const painted = useRef<{ x: number; y: number; k: number; w: number; h: number; mx: number; my: number } | null>(null);
+  /**
+   * The canvas renderer (experimental; see render/stage). With it on, the organs' SVG is kept invisible as the
+   * source of their pictures and for taps, a canvas shows them, and the room, the pot and the lamp (which do not
+   * move) have an SVG of their own underneath.
+   */
+  const gpu = interactive && look.canvas;
+  const stage = useRef<Stage | null>(null);
+  const stageCanvasRef = useRef<HTMLCanvasElement>(null);
+  const sceneSvgRef = useRef<SVGSVGElement>(null);
+  const sceneWorldRef = useRef<SVGGElement>(null);
   const plantSettle = useRef(0);
   useEffect(() => () => window.clearTimeout(plantSettle.current), []);
   /**
@@ -324,6 +336,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
         const move = still ? `translate(${tx}px, ${ty}px)` : `translate(${tx.toFixed(3)}px, ${ty.toFixed(3)}px) scale(${s.toFixed(6)})`;
         svg.style.transform = move;
         if (lifeSvg) lifeSvg.style.transform = move;
+        if (sceneSvgRef.current) sceneSvgRef.current.style.transform = move;
         if (!still) plantSettle.current = window.setTimeout(() => layPlant(true), 70);
         return;
       }
@@ -337,9 +350,9 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     const at = { x: snap(c.x), y: snap(c.y), k: c.k, w, h, mx, my };
     const worldAt = `translate(${(at.x + mx).toFixed(3)} ${(at.y + my).toFixed(3)}) scale(${at.k.toFixed(6)})`;
     if (zooming) plantSettle.current = window.setTimeout(() => layPlant(true), 120);
-    for (const [el, g] of [[svg, world], [lifeSvg, lifeWorldRef.current]] as const) {
+    for (const [el, g] of [[svg, world], [lifeSvg, lifeWorldRef.current], [sceneSvgRef.current, sceneWorldRef.current]] as const) {
       if (!el || !g) continue;
-      if (!p || p.w !== w || p.h !== h || p.mx !== mx || p.my !== my) {
+      if (fresh || !p || p.w !== w || p.h !== h || p.mx !== mx || p.my !== my) {
         el.style.left = `${-mx}px`;
         el.style.top = `${-my}px`;
         el.style.width = `${w + 2 * mx}px`;
@@ -519,7 +532,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       glide.current = requestAnimationFrame(step);
       return true;
     },
-    stats: () => ({ swayWrites: swayWrites.current, swayParts: swayParts.current, swayLooks: swayLooks.current, governor: governor.current }),
+    stats: () => ({ swayWrites: swayWrites.current, swayParts: swayParts.current, swayLooks: swayLooks.current, governor: governor.current, stage: stage.current?.stats() ?? null }),
     exportSvg() {
       // the export needs every organ at full detail, not just what the camera currently shows
       flushSync(() => setView({ ...viewRef.current, all: true }));
@@ -540,7 +553,13 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       const w = b.maxX - b.minX + pad * 2;
       const h = b.maxY - b.minY + pad * 2;
       const clone = svg.cloneNode(true) as SVGSVGElement;
-      clone.querySelector('[data-role="world"]')?.removeAttribute('transform');
+      const cw = clone.querySelector('[data-role="world"]');
+      cw?.removeAttribute('transform');
+      // (with the canvas renderer the room and the pot are in an SVG of their own: they go back under the plant)
+      if (cw && sceneWorldRef.current) {
+        const first = cw.firstChild;
+        for (const n of Array.from(sceneWorldRef.current.children)) cw.insertBefore(n.cloneNode(true), first);
+      }
       clone.querySelectorAll('[data-role="screen"]').forEach((n) => n.remove());
       clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
       clone.setAttribute('viewBox', `${x.toFixed(1)} ${y.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}`);
@@ -990,6 +1009,24 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     };
   }, [animate, onFps, lifeOn]);
 
+  useLayoutEffect(() => {
+    // (the room's own SVG has just come or gone: everything is placed afresh)
+    layPlant(true);
+    if (!gpu || !stageCanvasRef.current || !svgRef.current || !worldRef.current) return;
+    let st: Stage | null = null;
+    try {
+      st = new Stage(stageCanvasRef.current, svgRef.current, worldRef.current, () => ({ x: cam.current.x, y: cam.current.y, k: cam.current.k, ...size() }));
+    } catch {
+      st = null; // no canvas to be had: the SVG stays as it is
+    }
+    stage.current = st;
+    return () => {
+      st?.dispose();
+      stage.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gpu]);
+
   /* -------------------------------------------------------------- scene */
   const bounds = useMemo(() => plantBounds(plant), [plant, version]); // eslint-disable-line react-hooks/exhaustive-deps
   // A plant that hangs lower than the surface its pot stands on is stood higher: the table is drawn further
@@ -1177,6 +1214,14 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   }
 
   const plain = look.backdrop === 'paper';
+  const scenery = (
+    <>
+      {!plain && <WorldBackdrop uid={uid} look={look} groundY={floorY - WALL_BACK} footY={floorY} room={hasWalls(look) ? room : null} />}
+      {grid}
+      {lampY !== null && <LampView uid={uid} y={lampY} on={day!.lampOn} ceiling={hasWalls(look) ? room.y0 : null} />}
+      <PotView plant={plant} uid={uid} scene={floorScene} look={look} mossy={Math.min(3, Math.floor(clock / 45))} />
+    </>
+  );
   return (
     <div ref={boxRef} style={{ position: 'absolute', inset: 0, overflow: 'hidden', isolation: 'isolate', background: plain ? PAPER : WALL }}>
       {!plain && <FarBackdrop ref={farRef} style={look.backdrop} seed={plant.seed} uid={uid} fromLeft={lightDir(look).x >= 0} light={skyLight} warm={skyWarm} />}
@@ -1195,11 +1240,17 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
         </svg>
       )}
       {/* The lab's plant is a layer larger than the view, placed and sized by `layPlant`; a card's simply fills it. */}
+      {gpu && (
+        <svg ref={sceneSvgRef} className="scene" style={{ pointerEvents: 'none', right: 'auto', bottom: 'auto', transformOrigin: '0 0', willChange: 'transform' }}>
+          <g ref={sceneWorldRef}>{scenery}</g>
+        </svg>
+      )}
+      {gpu && <canvas ref={stageCanvasRef} style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />}
       <svg
         ref={svgRef}
         className="scene"
         data-culled={culled}
-        style={interactive ? { touchAction: 'none', cursor: 'grab', right: 'auto', bottom: 'auto', transformOrigin: '0 0', willChange: 'transform' } : { touchAction: 'none', cursor: 'default' }}
+        style={interactive ? { touchAction: 'none', cursor: 'grab', right: 'auto', bottom: 'auto', transformOrigin: '0 0', willChange: gpu ? 'auto' : 'transform' } : { touchAction: 'none', cursor: 'default' }}
         {...(interactive ? {} : { width: '100%', height: '100%' })}
       >
         <g ref={worldRef} data-role="world">
@@ -1207,10 +1258,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
           <clipPath id={`${uid}-soil`}>
             <rect x={-20000} y={-40000} width={40000} height={40000.4} />
           </clipPath>
-          {!plain && <WorldBackdrop uid={uid} look={look} groundY={floorY - WALL_BACK} footY={floorY} room={hasWalls(look) ? room : null} />}
-          {grid}
-          {lampY !== null && <LampView uid={uid} y={lampY} on={day!.lampOn} ceiling={hasWalls(look) ? room.y0 : null} />}
-          <PotView plant={plant} uid={uid} scene={floorScene} look={look} mossy={Math.min(3, Math.floor(clock / 45))} />
+          {!gpu && scenery}
           {drawn}
           <DebugOverlay plant={plant} flags={debug} lastSolve={lastSolve} clock={clock} version={version} />
         </g>
