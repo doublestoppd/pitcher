@@ -207,3 +207,12 @@ h4 { margin: 8px 0 0; font-size: 14px; }
   .intro-card { animation: rise 0.35s ease both; }
   @keyframes rise { from { transform: translateY(24px); opacity: 0; } }
 }
+
+/* The pendant lamp swings a little on its cord: under half a degree each way, about its fixing on the ceiling. */
+@keyframes lamp-sway {
+  from { transform: translateY(var(--pivot)) rotate(-0.4deg) translateY(calc(-1 * var(--pivot))); }
+  to { transform: translateY(var(--pivot)) rotate(0.4deg) translateY(calc(-1 * var(--pivot))); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lamp-sway { animation: lamp-sway 5.5s ease-in-out infinite alternate; }
+}

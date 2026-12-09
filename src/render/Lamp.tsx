@@ -35,13 +35,22 @@ export const LampView = memo(function LampView({ uid, y, on, ceiling = null }: {
         <ellipse cx={0} cy={18} rx={210} ry={150} fill={`url(#${uid}-glow)`} />
       </g>
       {/* the cord runs up to the ceiling, where there is one */}
-      <path d={`M0 ${-58 * LAMP_SIZE}V${ceiling === null ? -30000 : (ceiling - y).toFixed(1)}`} stroke="#4b4638" strokeWidth={3} />
-      {ceiling !== null && <path d={`M-18 ${(ceiling - y).toFixed(1)}h36l-8 14h-20z`} fill="#4b4638" />}
+      {ceiling !== null && (
+        <g transform={`translate(0 ${(ceiling - y).toFixed(1)})`}>
+          {/* the ceiling rose, seen from below */}
+          <ellipse cx={0} cy={0} rx={26} ry={7} fill="#3b3a30" />
+          <path d="M-12 2h24l-5 13h-14z" fill="#4b4638" />
+        </g>
+      )}
+      {/* cord and fitting swing a little from where the cord is fixed (the light on the plant does not move) */}
+      <g className="lamp-sway" style={{ ['--pivot' as string]: `${(ceiling === null ? -2400 : ceiling - y).toFixed(1)}px` }}>
+      <path d={`M0 ${-58 * LAMP_SIZE}V${ceiling === null ? -30000 : (ceiling - y + 10).toFixed(1)}`} stroke="#4b4638" strokeWidth={3} />
       <g transform={`scale(${LAMP_SIZE})`}>
       <path d="M-5 -46Q-5 -60 0 -60Q5 -60 5 -46Z" fill="#3b3a30" />
       <path d="M-46 0C-45 -24 -30 -42 -8 -46L8 -46C30 -42 45 -24 46 0Z" fill={`url(#${uid}-lamp)`} stroke="#2c3329" strokeOpacity={0.6} strokeWidth={0.8} />
       <ellipse cx={0} cy={0} rx={46} ry={6.5} fill={on ? '#fff1b8' : '#6f6c5c'} stroke="#2c3329" strokeOpacity={0.5} strokeWidth={0.8} style={{ transition: 'fill 2.5s ease' }} />
       <circle cx={0} cy={3} r={8.5} fill={on ? '#fffbe6' : '#d9d3bd'} stroke={on ? '#f3d98a' : '#8d8873'} strokeWidth={0.8} style={{ transition: 'fill 2.5s ease' }} />
+      </g>
       </g>
     </g>
   );

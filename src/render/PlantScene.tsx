@@ -48,6 +48,8 @@ export interface SceneHandle {
  * the pedestal's foot, so there is floor behind it. Drawing only.
  */
 const WALL_BACK = 130;
+/** The lamp's cord meets the ceiling this far above the top of the back wall: out in the room over the stand, as the stand's feet are below the foot of the wall (130 * 0.42 / 0.62, the slopes the ceiling's and the floor's edges are drawn with). */
+const CEILING_OUT = 88;
 /** The back wall's layer is never painted larger than this many times its artwork (1600 by 1000); closer in, it is stretched. */
 const FAR_MAX_SCALE = 2.2;
 /** The room's size, as a scale of its artwork (1600 by 1000): the smallest that held the full-grown plants tried on a phone. A larger one made the plant look lost in it. */
@@ -1233,7 +1235,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     <>
       {!plain && <WorldBackdrop uid={uid} look={look} groundY={floorY - WALL_BACK} footY={floorY} room={hasWalls(look) ? room : null} />}
       {grid}
-      {lampY !== null && <LampView uid={uid} y={lampY} on={day!.lampOn} ceiling={hasWalls(look) ? room.y0 : null} />}
+      {lampY !== null && <LampView uid={uid} y={lampY} on={day!.lampOn} ceiling={hasWalls(look) ? room.y0 - CEILING_OUT : null} />}
       <PotView plant={plant} uid={uid} scene={floorScene} look={look} mossy={Math.min(3, Math.floor(clock / 45))} />
     </>
   );
