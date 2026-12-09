@@ -146,8 +146,7 @@ export function App() {
   const [lastSolve, setLastSolve] = useState<SolveDebug | null>(null);
   const [fps, setFps] = useState(0);
   const [message, setMessage] = useState('');
-  // (`?canvas` in the address opens the lab with the experimental canvas renderer on)
-  const [look, setLook] = useState<Look>(() => ({ ...DEFAULT_LOOK, canvas: typeof location !== 'undefined' && new URLSearchParams(location.search).has('canvas') }));
+  const [look, setLook] = useState<Look>(DEFAULT_LOOK);
   /** Timeline: null = live, otherwise the past clock being viewed. */
   const [view, setView] = useState<number | null>(null);
   const [replay, setReplay] = useState(false);
@@ -226,6 +225,8 @@ export function App() {
       replace: replacePlant,
       scene: () => sceneRef.current,
       setLook,
+      /** Show the sky this many hours ahead of the real time (as Grow does). */
+      sky: (h: number) => setHourShift(h),
       engine: {
         createPlant,
         growNodes,
@@ -1038,7 +1039,6 @@ export function App() {
                 ))}
                 <Toggle label="Grid" checked={grid} onChange={setGrid} />
                 <Toggle label="Ambient animation" checked={animate} onChange={setAnimate} />
-                <Toggle label="Canvas renderer (experimental)" checked={look.canvas} onChange={(v) => setLook((l) => ({ ...l, canvas: v }))} />
                 <Toggle label="Flies, drips and dust" checked={look.life} onChange={(v) => setLook((l) => ({ ...l, life: v }))} />
                 <Toggle label="Sound" checked={look.sound} onChange={(v) => setLook((l) => ({ ...l, sound: v }))} />
               </div>

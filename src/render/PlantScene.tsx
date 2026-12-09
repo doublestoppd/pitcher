@@ -1,14 +1,12 @@
 import { forwardRef, useEffect, startTransition, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { PAPER } from '../engine/color';
-import { matToSvg, smoothstep } from '../engine/geometry';
+import { f2, matToSvg, smoothstep } from '../engine/geometry';
 import { matureLeaf } from '../engine/leafShape';
 import { pitcherCollisionWorld } from '../engine/pitcherShape';
 import { NO_SWAY, chainPose, leafDecline, pitcherDecline } from '../engine/pose';
 import type { ChainPose, Sway } from '../engine/pose';
 import type { Mat } from '../engine/geometry';
-import { Stage } from './stage';
-import type { StageStats } from './stage';
 import type { SolveDebug } from '../engine/solver';
 import { getIndex, plantBounds } from '../engine/spatial';
 import { LEAF_DURATION, PITCHER_DURATION, STEM_DURATION } from '../engine/types';
@@ -42,7 +40,7 @@ export interface SceneHandle {
   /** The whole plant as a standalone SVG; `x`, `y` are the world coordinates of its top left corner. */
   exportSvg(): { svg: string; width: number; height: number; x: number; y: number };
   /** For checks: sway passes written so far, the organs those wrote, and the frame-rate governor's level (0 = sway may be written on every frame). */
-  stats(): { swayWrites: number; swayParts: number; swayLooks: number; governor: number; stage: StageStats | null };
+  stats(): { swayWrites: number; swayParts: number; swayLooks: number; governor: number };
 }
 
 /**
@@ -288,17 +286,14 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   };
   /** The camera the plant's layer was last painted for, and the view's size then. */
   const painted = useRef<{ x: number; y: number; k: number; w: number; h: number; mx: number; my: number } | null>(null);
-  /**
-   * The canvas renderer (experimental; see render/stage). With it on, the organs' SVG is kept invisible as the
-   * source of their pictures and for taps, a canvas shows them, and the room, the pot and the lamp (which do not
-   * move) have an SVG of their own underneath.
-   */
-  const gpu = interactive && look.canvas;
-  const stage = useRef<Stage | null>(null);
-  const stageCanvasRef = useRef<HTMLCanvasElement>(null);
-  const sceneSvgRef = useRef<SVGSVGElement>(null);
-  const sceneWorldRef = useRef<SVGGElement>(null);
   const plantSettle = useRef(0);
+  /**
+   * The room, the pot and the lamp have a layer of their own under the plant's (lab scene only), placed with it.
+   * They change by themselves (the lamp fades on and off and rises as the plant grows, over a second or two),
+   * and in the plant's own drawing every frame of such a change had the whole plant painted again.
+   */
+  const roomSvgRef = useRef<SVGSVGElement>(null);
+  const roomWorldRef = useRef<SVGGElement>(null);
   useEffect(() => () => window.clearTimeout(plantSettle.current), []);
   /**
    * Put the plant where the camera is. Writing the camera into the drawing makes the browser paint the whole plant
@@ -336,7 +331,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
         const move = still ? `translate(${tx}px, ${ty}px)` : `translate(${tx.toFixed(3)}px, ${ty.toFixed(3)}px) scale(${s.toFixed(6)})`;
         svg.style.transform = move;
         if (lifeSvg) lifeSvg.style.transform = move;
-        if (sceneSvgRef.current) sceneSvgRef.current.style.transform = move;
+        if (roomSvgRef.current) roomSvgRef.current.style.transform = move;
         if (!still) plantSettle.current = window.setTimeout(() => layPlant(true), 70);
         return;
       }
@@ -350,9 +345,9 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     const at = { x: snap(c.x), y: snap(c.y), k: c.k, w, h, mx, my };
     const worldAt = `translate(${(at.x + mx).toFixed(3)} ${(at.y + my).toFixed(3)}) scale(${at.k.toFixed(6)})`;
     if (zooming) plantSettle.current = window.setTimeout(() => layPlant(true), 120);
-    for (const [el, g] of [[svg, world], [lifeSvg, lifeWorldRef.current], [sceneSvgRef.current, sceneWorldRef.current]] as const) {
+    for (const [el, g] of [[svg, world], [lifeSvg, lifeWorldRef.current], [roomSvgRef.current, roomWorldRef.current]] as const) {
       if (!el || !g) continue;
-      if (fresh || !p || p.w !== w || p.h !== h || p.mx !== mx || p.my !== my) {
+      if (!p || p.w !== w || p.h !== h || p.mx !== mx || p.my !== my) {
         el.style.left = `${-mx}px`;
         el.style.top = `${-my}px`;
         el.style.width = `${w + 2 * mx}px`;
@@ -532,7 +527,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       glide.current = requestAnimationFrame(step);
       return true;
     },
-    stats: () => ({ swayWrites: swayWrites.current, swayParts: swayParts.current, swayLooks: swayLooks.current, governor: governor.current, stage: stage.current?.stats() ?? null }),
+    stats: () => ({ swayWrites: swayWrites.current, swayParts: swayParts.current, swayLooks: swayLooks.current, governor: governor.current }),
     exportSvg() {
       // the export needs every organ at full detail, not just what the camera currently shows
       flushSync(() => setView({ ...viewRef.current, all: true }));
@@ -555,10 +550,10 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       const clone = svg.cloneNode(true) as SVGSVGElement;
       const cw = clone.querySelector('[data-role="world"]');
       cw?.removeAttribute('transform');
-      // (with the canvas renderer the room and the pot are in an SVG of their own: they go back under the plant)
-      if (cw && sceneWorldRef.current) {
+      // (the room and the pot are drawn in a layer of their own: in the picture they go back under the plant)
+      if (cw && roomWorldRef.current) {
         const first = cw.firstChild;
-        for (const n of Array.from(sceneWorldRef.current.children)) cw.insertBefore(n.cloneNode(true), first);
+        for (const n of Array.from(roomWorldRef.current.children)) cw.insertBefore(n.cloneNode(true), first);
       }
       clone.querySelectorAll('[data-role="screen"]').forEach((n) => n.remove());
       clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
@@ -941,16 +936,30 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     // a little under half a pixel on an ordinary screen. Smaller steps than that cannot be told from this one.
     const seen = 0.2 + 0.2 / (window.devicePixelRatio || 1);
     // The governor: when the page cannot keep up (under 45 frames a second) the sway is eased off a step at a time,
-    // so that panning and everything else stay smooth: written less often and in larger steps, and at the last
-    // step rested altogether (the plant stands still). It steps back when there is time to spare.
+    // so that panning and everything else stay smooth: written less often and in larger steps. It is never
+    // stopped: a plant standing still looks dead. It steps back when there is time to spare.
     const COARSER = [1, 1.6, 2.5];
-    const REST = COARSER.length;
+    const TOP = COARSER.length - 1;
+    // The plant's own movement (sway, flies, drops) is stepped thirty times a second at most, whatever the screen's
+    // rate: a steady thirty reads as smoother than a rate that wanders between forty and sixty. The camera is not
+    // held to it: a pan or a zoom follows the finger at the screen's rate.
+    const STEP_MS = 1000 / 30;
+    let stepped = -Infinity;
+    let steps = 0;
     let level = 0;
     let since = 0;
     let calm = 0;
     let hold = 5;
     let wait = 0;
     const tick = (ms: number): void => {
+      frames++;
+      // (a few milliseconds of slack: frames do not arrive exactly on time, and a frame just short of due must not wait for the next)
+      if (ms - stepped < STEP_MS - 4) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
+      stepped = ms - stepped > STEP_MS * 2 ? ms : stepped + STEP_MS;
+      steps++;
       frame.current.now++;
       since++;
       // after React has redrawn organs (growth, a new level of detail) the sway looks again at once and writes those
@@ -958,7 +967,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       // moment later, and the nearer the camera, the smaller the movement that counts as seen)
       const hurry = renderedSinceSway.current;
       renderedSinceSway.current = false;
-      if (level < REST && since > level && (hurry || --wait <= 0)) {
+      if (since > level && (hurry || --wait <= 0)) {
         const far = pose(ms / 1000, (seen * COARSER[level]) / cam.current.k, false);
         if (far >= 1) {
           // seen from afar the plant moves slowly on screen: the next look is put off for about half as long as this write took to come due
@@ -980,14 +989,15 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
         audio.current?.setBuzz(loud);
       }
       audio.current?.setWind(gustAt(ms / 1000, 0), lk.wind);
-      frames++;
       if (ms - last >= 1000) {
+        // (the screen's rate decides whether the page is keeping up; what is reported is the rate the plant moves at)
         const fps = (frames * 1000) / (ms - last);
-        onFps?.(fps);
+        onFps?.((steps * 1000) / (ms - last));
+        steps = 0;
         // (a gap of more than a second and a half is the page having been in the background, not slowness)
         if (ms - last < 1500) {
           if (fps < 45) {
-            if (level < REST && ++level === REST) pose(null); // resting: back to the pose the plant was drawn in
+            if (level < TOP) level++;
             calm = 0;
           } else if (fps > 57 && level > 0 && ++calm >= hold) {
             level--;
@@ -1008,24 +1018,6 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       life?.dispose();
     };
   }, [animate, onFps, lifeOn]);
-
-  useLayoutEffect(() => {
-    // (the room's own SVG has just come or gone: everything is placed afresh)
-    layPlant(true);
-    if (!gpu || !stageCanvasRef.current || !svgRef.current || !worldRef.current) return;
-    let st: Stage | null = null;
-    try {
-      st = new Stage(stageCanvasRef.current, svgRef.current, worldRef.current, () => ({ x: cam.current.x, y: cam.current.y, k: cam.current.k, ...size() }));
-    } catch {
-      st = null; // no canvas to be had: the SVG stays as it is
-    }
-    stage.current = st;
-    return () => {
-      st?.dispose();
-      stage.current = null;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gpu]);
 
   /* -------------------------------------------------------------- scene */
   const bounds = useMemo(() => plantBounds(plant), [plant, version]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1092,10 +1084,17 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
   // The list of organs is rebuilt only when something it depends on has changed. A redraw for any other reason
   // (the sky through the windows, the room, the space the controls leave) hands React the same elements back,
   // and React then has nothing to compare.
+  // What the organs are drawn with: the look without the settings no organ's drawing depends on. The hour of day,
+  // the wind, the lamp, the sound and the flies change nothing about a leaf, and with them left in, every step of the
+  // time-of-day slider redrew every organ.
+  const organLook = useMemo(
+    () => ({ ...look, hour: -1, lamp: true, sound: false, life: true, wind: 1 }),
+    [look.lightAngle, look.shadow, look.haze, look.backdrop, look.variation, look.lines, look.detail], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const { drawn, culled } = useMemo(() => {
     const items: Array<{ z: number; el?: JSX.Element; stem?: { vid: string; si: number } }> = [];
     // the finest marks are only drawn once they are big enough on screen to be seen
-    const fineVines = view.all || Math.pow(2, view.bucket / 3) * look.detail >= 0.9;
+    const fineVines = view.all || Math.pow(2, view.bucket / 3) * organLook.detail >= 0.9;
     for (const vid of plant.vineOrder) {
       const vine = plant.vines[vid];
       if (vine.bornAt > clock) continue;
@@ -1106,7 +1105,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
     }
     for (const f of Object.values(plant.flowers)) {
       if (f.bornAt > clock) continue;
-      items.push({ z: rankOf('flower', f.id), el: <FlowerView key={f.id} look={look} plant={plant} flower={f} clockKey={Math.round(clock * 8) / 8} /> });
+      items.push({ z: rankOf('flower', f.id), el: <FlowerView key={f.id} look={organLook} plant={plant} flower={f} clockKey={Math.round(clock * 8) / 8} /> });
     }
     const region = view.all ? null : view.region;
     let culled = 0;
@@ -1123,7 +1122,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       }
       // (while a new level of detail is being brought in, this organ may still be on the one before)
       const zoom = Math.pow(2, (view.stage >= LOD_STAGES || nth % LOD_STAGES < view.stage ? view.bucket : view.prev) / 3);
-      const lodK = zoom * look.detail;
+      const lodK = zoom * organLook.detail;
       const leafLod = view.all ? 0 : lodFor(leaf.length * leaf.lengthFactor * lodK, 34, 12);
       const lt = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
       const lp = lt?.pitcherId ? plant.pitchers[lt.pitcherId] : null;
@@ -1144,15 +1143,15 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       // A leaf is full size long before its pitcher is: from then until the pitcher has opened it changes only in
       // colour and in the thickness of the stem it clasps, slowly, and a coarser clock redraws it eight times less often.
       const leafKey = key === clock && clock - leaf.bornAt > LEAF_DURATION + 0.2 ? Math.round(clock * 8) / 8 : key;
-      items.push({ z: rankOf('leaf', leaf.id), el: <LeafView key={leaf.id} fine={view.all || leaf.length * leaf.lengthFactor * lodK >= 90} wear={Math.min(3, Math.floor(Math.max(0, clock - leaf.bornAt) / 26))} shadeId={`${uid}-ls`} look={look} lod={leafLod} plant={plant} leaf={leaf} clockKey={leafKey} selected={selectedId === leaf.id} /> });
+      items.push({ z: rankOf('leaf', leaf.id), el: <LeafView key={leaf.id} fine={view.all || leaf.length * leaf.lengthFactor * lodK >= 90} wear={Math.min(3, Math.floor(Math.max(0, clock - leaf.bornAt) / 26))} shadeId={`${uid}-ls`} look={organLook} lod={leafLod} plant={plant} leaf={leaf} clockKey={leafKey} selected={selectedId === leaf.id} /> });
       const t = leaf.tendrilId ? plant.tendrils[leaf.tendrilId] : null;
       if (!t || t.bornAt > clock) continue;
-      items.push({ z: rankOf('tendril', t.id), el: <TendrilView key={t.grip ? `${t.id}@${Math.round(t.grip.x)},${Math.round(t.grip.y)}` : t.id} look={look} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === t.id} /> });
+      items.push({ z: rankOf('tendril', t.id), el: <TendrilView key={t.grip ? `${t.id}@${Math.round(t.grip.x)},${Math.round(t.grip.y)}` : t.id} look={organLook} plant={plant} leaf={leaf} clockKey={key} selected={selectedId === t.id} /> });
       const p = t.pitcherId ? plant.pitchers[t.pitcherId] : null;
       if (!p || pitcherGone >= 1) continue;
       items.push({
         z: rankOf('pitcher', p.id),
-        el: <PitcherView key={p.id} look={look} lod={view.all ? 0 : lodFor(p.size * lodK, 30, 10)} plant={plant} leaf={leaf} pitcher={p} appearance={p.appearance} clockKey={key} selected={selectedId === p.id} uid={uid} />,
+        el: <PitcherView key={p.id} look={organLook} lod={view.all ? 0 : lodFor(p.size * lodK, 30, 10)} plant={plant} leaf={leaf} pitcher={p} appearance={p.appearance} clockKey={key} selected={selectedId === p.id} uid={uid} />,
       });
     }
     items.sort((a, b) => a.z - b.z);
@@ -1175,7 +1174,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       const lastNode = vine.nodeIds.length ? plant.nodes[vine.nodeIds[vine.nodeIds.length - 1]] : null;
       const growing = clock < plant.clock || (lastNode !== null && clock - lastNode.bornAt < STEM_DURATION + 0.2);
       const run = (a: number, b: number, at: number): void => {
-        drawn.push(<VineView key={`${vid}:${a}`} from={a} to={b} soilClip={`${uid}-soil`} fine={fineVines} look={look} plant={plant} vine={vine} nodeCount={vine.nodeIds.length} clock={at} selected={selectedId === vine.id} />);
+        drawn.push(<VineView key={`${vid}:${a}`} from={a} to={b} soilClip={`${uid}-soil`} fine={fineVines} look={organLook} plant={plant} vine={vine} nodeCount={vine.nodeIds.length} clock={at} selected={selectedId === vine.id} />);
       };
       const coarse = Math.round(clock * 8) / 8;
       if (!growing) run(si, to, coarse);
@@ -1191,7 +1190,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
       }
     }
     return { drawn, culled };
-  }, [plant, version, clock, view, look, selectedId, order, uid]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [plant, version, clock, view, organLook, selectedId, order, uid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   let grid: JSX.Element | null = null;
   if (showGrid) {
@@ -1240,17 +1239,16 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
         </svg>
       )}
       {/* The lab's plant is a layer larger than the view, placed and sized by `layPlant`; a card's simply fills it. */}
-      {gpu && (
-        <svg ref={sceneSvgRef} className="scene" style={{ pointerEvents: 'none', right: 'auto', bottom: 'auto', transformOrigin: '0 0', willChange: 'transform' }}>
-          <g ref={sceneWorldRef}>{scenery}</g>
+      {interactive && (
+        <svg ref={roomSvgRef} className="scene" style={{ pointerEvents: 'none', right: 'auto', bottom: 'auto', transformOrigin: '0 0', willChange: 'transform' }}>
+          <g ref={roomWorldRef}>{scenery}</g>
         </svg>
       )}
-      {gpu && <canvas ref={stageCanvasRef} style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />}
       <svg
         ref={svgRef}
         className="scene"
         data-culled={culled}
-        style={interactive ? { touchAction: 'none', cursor: 'grab', right: 'auto', bottom: 'auto', transformOrigin: '0 0', willChange: gpu ? 'auto' : 'transform' } : { touchAction: 'none', cursor: 'default' }}
+        style={interactive ? { touchAction: 'none', cursor: 'grab', right: 'auto', bottom: 'auto', transformOrigin: '0 0', willChange: 'transform' } : { touchAction: 'none', cursor: 'default' }}
         {...(interactive ? {} : { width: '100%', height: '100%' })}
       >
         <g ref={worldRef} data-role="world">
@@ -1258,7 +1256,7 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
           <clipPath id={`${uid}-soil`}>
             <rect x={-20000} y={-40000} width={40000} height={40000.4} />
           </clipPath>
-          {!gpu && scenery}
+          {!interactive && scenery}
           {drawn}
           <DebugOverlay plant={plant} flags={debug} lastSolve={lastSolve} clock={clock} version={version} />
         </g>
@@ -1272,11 +1270,12 @@ export const PlantScene = forwardRef<SceneHandle, Props>(function PlantScene(pro
         </svg>
       )}
       {/* night in a room with windows: the whole picture dims and cools; dawn and dusk warm it a little */}
-      {windows && (skyLight < 0.99 || skyWarm > 0.02) && (
-        <div
-          data-role="night"
-          style={{ position: 'absolute', inset: 0, pointerEvents: 'none', background: `linear-gradient(rgba(14,20,44,${((1 - skyLight) * 0.42).toFixed(3)}), rgba(14,20,44,${((1 - skyLight) * 0.34).toFixed(3)})), rgba(255,150,70,${(skyWarm * 0.1).toFixed(3)})` }}
-        />
+      {windows && (
+        <>
+          {/* (each a fixed picture faded by the compositor: as one picture redrawn at every step of dusk, the whole view was painted again each time) */}
+          <div data-role="night" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', willChange: 'opacity', opacity: f2(1 - skyLight), background: 'linear-gradient(rgba(14,20,44,0.42), rgba(14,20,44,0.34))' }} />
+          <div data-role="night" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', willChange: 'opacity', opacity: f2(skyWarm), background: 'rgba(255,150,70,0.1)' }} />
+        </>
       )}
     </div>
   );

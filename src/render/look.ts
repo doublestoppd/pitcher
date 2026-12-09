@@ -31,11 +31,9 @@ export interface Look {
   lamp: boolean;
   /** Clock hour to show (0..24) in place of the real time of day; negative = the real time. */
   hour: number;
-  /** Experimental: show the plant through the canvas renderer (see render/stage) instead of as SVG. Lab scene only. */
-  canvas: boolean;
 }
 
-export const DEFAULT_LOOK: Look = { lightAngle: -33, shadow: 1, haze: 1, wind: 1, backdrop: 'conservatory', life: true, sound: false, variation: 1, lines: 0.5, detail: 1, lamp: true, hour: -1, canvas: false };
+export const DEFAULT_LOOK: Look = { lightAngle: -33, shadow: 1, haze: 1, wind: 1, backdrop: 'conservatory', life: true, sound: false, variation: 1, lines: 0.5, detail: 1, lamp: true, hour: -1 };
 
 /** Unit direction the light travels (y down). */
 export function lightDir(look: Look): Vec {
